@@ -3,6 +3,7 @@
 #include "qrcode.h"
 #include "mining_manager.h"
 #include "guy_fawkes.h"
+#include "bitcoin_api.h"
 
 Display display;
 
@@ -248,13 +249,47 @@ void Display::showSatoshiReady() {
 
     gfx->setTextSize(3);
     gfx->setTextColor(COLOR_ORANGE);
-    gfx->setCursor(100, 30);
+    gfx->setCursor(100, 10);
     gfx->print("SATOSHI");
 
     gfx->setTextSize(1);
     gfx->setTextColor(COLOR_LIGHT_GRAY);
-    gfx->setCursor(100, 60);
-    gfx->print("Ton assistant Bitcoin");
+    gfx->setCursor(100, 42);
+    gfx->print("Assistant Bitcoin");
+
+    // Barre de données live Bitcoin
+    BitcoinPrice price = bitcoinAPI.getPrice();
+    int blockHeight = bitcoinAPI.getBlockHeight();
+    BitcoinFees fees = bitcoinAPI.getFees();
+
+    if (price.valid || blockHeight > 0) {
+        // Fond légèrement différent pour la zone data
+        gfx->fillRect(95, 55, 220, 38, 0x1082);  // Gris très sombre
+
+        gfx->setTextSize(1);
+        if (price.valid) {
+            gfx->setTextColor(COLOR_GREEN);
+            gfx->setCursor(100, 58);
+            char priceBuf[24];
+            snprintf(priceBuf, sizeof(priceBuf), "$%.0f", price.usd);
+            gfx->print(priceBuf);
+        }
+        if (blockHeight > 0) {
+            gfx->setTextColor(COLOR_ORANGE);
+            gfx->setCursor(170, 58);
+            char blockBuf[16];
+            snprintf(blockBuf, sizeof(blockBuf), "#%d", blockHeight);
+            gfx->print(blockBuf);
+        }
+        if (fees.valid) {
+            gfx->setTextColor(COLOR_LIGHT_GRAY);
+            gfx->setCursor(100, 74);
+            char feesBuf[32];
+            snprintf(feesBuf, sizeof(feesBuf), "Fees: %d/%d sat/vB",
+                     fees.hourFee, fees.fastestFee);
+            gfx->print(feesBuf);
+        }
+    }
 
     // Boutons en mode paysage - 4 boutons sur 2 lignes
     // Ligne 1: ECRIRE, MINING
@@ -288,56 +323,58 @@ void Display::drawButton(int x, int y, int w, int h, const char* label, uint16_t
 void Display::showListening() {
     clear();
 
-    // Masque Guy Fawkes au centre
-    guyFawkes.drawMini(gfx, SCREEN_WIDTH / 2, 55, 70);
-    drawCenteredText("SATOSHI", 110, COLOR_ORANGE, 2);
+    // Mode paysage 320x240 — masque à gauche, info à droite
+    guyFawkes.drawMini(gfx, 55, SCREEN_HEIGHT / 2, 70);
 
-    // Grand cercle rouge pour l'écoute
-    gfx->fillCircle(SCREEN_WIDTH / 2, 200, 40, COLOR_RED);
-    drawMicIcon(SCREEN_WIDTH / 2, 200, true);
+    // Cercle d'écoute (bleu pulsant)
+    gfx->fillCircle(200, SCREEN_HEIGHT / 2, 45, COLOR_BLUE);
+    drawMicIcon(200, SCREEN_HEIGHT / 2, true);
 
-    drawCenteredText("Écoute...", 280, COLOR_WHITE, 2);
+    drawCenteredText("Ecoute...", 15, COLOR_BLUE, 2);
+    drawCenteredText("Parlez maintenant", SCREEN_HEIGHT - 20, COLOR_WHITE, 1);
 }
 
 void Display::showRecording() {
     clear();
 
-    // Masque Guy Fawkes au centre
-    guyFawkes.drawMini(gfx, SCREEN_WIDTH / 2, 50, 60);
-    drawCenteredText("SATOSHI", 95, COLOR_ORANGE, 2);
+    guyFawkes.drawMini(gfx, 55, SCREEN_HEIGHT / 2, 70);
 
-    // Animation enregistrement
-    gfx->fillCircle(SCREEN_WIDTH / 2, 190, 45, COLOR_RED);
-    gfx->drawCircle(SCREEN_WIDTH / 2, 190, 55, COLOR_RED);
-    gfx->drawCircle(SCREEN_WIDTH / 2, 190, 65, COLOR_RED);
+    // Cercle rouge + anneaux de pulsation
+    gfx->drawCircle(220, SCREEN_HEIGHT / 2, 55, COLOR_RED);
+    gfx->drawCircle(220, SCREEN_HEIGHT / 2, 48, COLOR_RED);
+    gfx->fillCircle(220, SCREEN_HEIGHT / 2, 40, COLOR_RED);
+    drawMicIcon(220, SCREEN_HEIGHT / 2, true);
 
-    drawCenteredText("Enregistrement...", 280, COLOR_WHITE, 2);
+    drawCenteredText("Enregistrement", 15, COLOR_RED, 2);
+    drawCenteredText("Parlez clairement", SCREEN_HEIGHT - 20, COLOR_WHITE, 1);
 }
 
 void Display::showThinking() {
     clear();
 
-    // Masque Guy Fawkes au centre
-    guyFawkes.drawMini(gfx, SCREEN_WIDTH / 2, 55, 70);
-    drawCenteredText("SATOSHI", 110, COLOR_ORANGE, 2);
+    guyFawkes.drawMini(gfx, 55, SCREEN_HEIGHT / 2, 70);
 
-    // Points de réflexion
-    drawCenteredText("...", 190, COLOR_ORANGE, 4);
-    drawCenteredText("Réflexion...", 260, COLOR_WHITE, 2);
+    // Points de reflexion au centre droit
+    gfx->setTextSize(4);
+    gfx->setTextColor(COLOR_ORANGE);
+    gfx->setCursor(140, SCREEN_HEIGHT / 2 - 20);
+    gfx->print("...");
+
+    drawCenteredText("Reflexion", 15, COLOR_ORANGE, 2);
+    drawCenteredText("Patientez...", SCREEN_HEIGHT - 20, COLOR_WHITE, 1);
 }
 
 void Display::showSpeaking() {
     clear();
 
-    // Masque Guy Fawkes au centre
-    guyFawkes.drawMini(gfx, SCREEN_WIDTH / 2, 55, 70);
-    drawCenteredText("SATOSHI", 110, COLOR_ORANGE, 2);
+    guyFawkes.drawMini(gfx, 55, SCREEN_HEIGHT / 2, 70);
 
-    // Cercle vert pour parler
-    gfx->fillCircle(SCREEN_WIDTH / 2, 200, 40, COLOR_GREEN);
+    // Cercle vert speaker
+    gfx->fillCircle(220, SCREEN_HEIGHT / 2, 45, COLOR_GREEN);
+    drawSpeakerIcon(220, SCREEN_HEIGHT / 2, true);
 
-    drawSpeakerIcon(SCREEN_WIDTH / 2, 200, true);
-    drawCenteredText("Parle...", 280, COLOR_WHITE, 2);
+    drawCenteredText("SATOSHI", 15, COLOR_ORANGE, 2);
+    drawCenteredText("Parle...", SCREEN_HEIGHT - 20, COLOR_WHITE, 1);
 }
 
 void Display::showVolumeLevel(int level) {

@@ -134,25 +134,33 @@ bool ClaudeAPI::sendMessage(const char* userMessage, String& response) {
     https.addHeader("anthropic-version", "2023-06-01");
 
     String requestBody = buildRequestBody(userMessage);
-    Serial.println("Request body:");
-    Serial.println(requestBody);
+    Serial.printf("Body Claude: %d bytes\n", requestBody.length());
 
     int httpCode = https.POST(requestBody);
+    Serial.printf("Code HTTP Claude: %d\n", httpCode);
 
-    Serial.printf("Code HTTP: %d\n", httpCode);
-
+    if (httpCode == 429) {
+        lastError = "Rate limit Claude - reessayez dans quelques secondes";
+        Serial.println(lastError);
+        https.end();
+        return false;
+    }
+    if (httpCode == 401) {
+        lastError = "Cle API Claude invalide";
+        Serial.println(lastError);
+        https.end();
+        return false;
+    }
     if (httpCode != 200) {
         String errorBody = https.getString();
-        Serial.println("Erreur response:");
-        Serial.println(errorBody);
+        Serial.printf("Erreur Claude HTTP %d (%d bytes)\n", httpCode, errorBody.length());
         lastError = "HTTP " + String(httpCode);
         https.end();
         return false;
     }
 
     String responseBody = https.getString();
-    Serial.println("Response:");
-    Serial.println(responseBody);
+    Serial.printf("Reponse Claude: %d bytes\n", responseBody.length());
 
     https.end();
 

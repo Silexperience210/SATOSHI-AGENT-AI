@@ -85,8 +85,11 @@ String escapeJsonString(const char* text) {
 
 // Utilise WiFiClientSecure pour HTTPS
 bool getTTSWavBuffer(const char* text, uint8_t** outBuffer, size_t* outSize) {
+    // Reset du state rate limit avant chaque appel
+    resetTTSRateLimitInfo();
+
     WiFiClientSecure client;
-    client.setInsecure(); // Pour test, à sécuriser en prod
+    client.setInsecure();
     if (!client.connect(GROQ_TTS_HOST, GROQ_TTS_PORT)) {
         Serial.println("Erreur connexion Groq TTS");
         return false;
@@ -146,23 +149,21 @@ bool getTTSWavBuffer(const char* text, uint8_t** outBuffer, size_t* outSize) {
 
     Serial.printf("TTS Content-Length: %d, Chunked: %s\n", contentLength, isChunked ? "yes" : "no");
 
-    // Si erreur HTTP, lire et afficher le body pour debug
+    // Si erreur HTTP
     if (httpCode != 200) {
-        Serial.print("Erreur TTS HTTP ");
-        Serial.println(httpCode);
+        Serial.printf("Erreur TTS HTTP %d\n", httpCode);
         String errorBody = "";
         unsigned long timeout = millis() + 5000;
-        while (client.available() && errorBody.length() < 2000 && millis() < timeout) {
+        while (client.available() && errorBody.length() < 500 && millis() < timeout) {
             errorBody += (char)client.read();
         }
-        if (errorBody.length() > 0) {
-            Serial.print("Erreur TTS body: ");
-            Serial.println(errorBody);
-
-            // Parser le rate limit si erreur 429
-            if (httpCode == 429) {
-                parseRateLimitError(errorBody);
-            }
+        if (httpCode == 429) {
+            parseRateLimitError(errorBody);
+            Serial.println("Rate limit TTS Groq atteint");
+        } else if (httpCode == 401) {
+            Serial.println("Cle API Groq invalide");
+        } else {
+            Serial.printf("TTS erreur body: %d bytes\n", errorBody.length());
         }
         return false;
     }

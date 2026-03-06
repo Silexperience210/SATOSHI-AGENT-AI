@@ -34,9 +34,13 @@ void ConfigManager::begin() {
     config.configured = prefs.getBool("configured", false);
 
     Serial.println("Configuration chargee depuis NVS");
-    Serial.printf("WiFi: %s\n", config.wifi_ssid);
+    Serial.printf("WiFi SSID: %s\n", config.wifi_ssid[0] ? config.wifi_ssid : "(vide)");
     Serial.printf("TTS Provider: %s\n", ttsProvider == TTS_PROVIDER_GOOGLE ? "Google" : "Groq");
     Serial.printf("Configured: %s\n", config.configured ? "oui" : "non");
+    // Ne jamais afficher les cles API en clair
+    Serial.printf("Anthropic key: %s\n", strlen(config.anthropic_key) > 4 ? "[defini]" : "(vide)");
+    Serial.printf("Groq key: %s\n", strlen(config.groq_key) > 4 ? "[defini]" : "(vide)");
+    Serial.printf("LNbits host: %s\n", config.lnbits_host[0] ? config.lnbits_host : "(vide)");
 }
 
 void ConfigManager::save() {

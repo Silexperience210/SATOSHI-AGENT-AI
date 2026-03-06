@@ -25,6 +25,10 @@ AudioManager::AudioManager() {
 }
 
 bool AudioManager::begin() {
+    if (initialized) {
+        Serial.println("Audio deja initialise");
+        return true;
+    }
     Serial.println("Initialisation Audio (Freenove FNK0104)...");
 
     // Allouer buffer en PSRAM (5 secondes @ 16kHz, 16-bit mono)
@@ -121,11 +125,12 @@ bool AudioManager::startRecording() {
     size_t wav_size = 0;
     uint8_t* wav_buffer = i2s_audio.recordWAV(5, &wav_size);
 
-    if (wav_buffer && wav_size > 44) {
+    if (wav_buffer && wav_size > 44 && recordBuffer) {
         // Copier les données PCM (sans header WAV de 44 bytes)
         size_t pcm_size = wav_size - 44;
         if (pcm_size > bufferCapacity) {
             pcm_size = bufferCapacity;
+            Serial.printf("Audio tronque a %d bytes (buffer plein)\n", bufferCapacity);
         }
         memcpy(recordBuffer, wav_buffer + 44, pcm_size);
         recordSize = pcm_size;
@@ -446,7 +451,10 @@ void AudioManager::playTestTone(int frequency, int durationMs) {
     const int amplitude = (8000 * volume) / 100;
 
     int16_t* buffer = (int16_t*)malloc(samples * sizeof(int16_t));
-    if (!buffer) return;
+    if (!buffer) {
+        Serial.println("ERREUR: malloc echec dans playTestTone");
+        return;
+    }
 
     // Générer une sinusoïde avec volume applique
     for (int i = 0; i < samples; i++) {

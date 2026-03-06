@@ -71,43 +71,82 @@ void CaptivePortal::handleRoot() {
     server->send(200, "text/html", getConfigPage());
 }
 
+// Helper: copie un arg HTTP dans un buffer en trimmant les espaces
+static void copyArg(const String& val, char* dest, size_t maxLen) {
+    String trimmed = val;
+    trimmed.trim();
+    strncpy(dest, trimmed.c_str(), maxLen - 1);
+    dest[maxLen - 1] = '\0';
+}
+
 void CaptivePortal::handleSave() {
-    // Récupérer les paramètres
-    if (server->hasArg("ssid")) {
-        strncpy(configManager.config.wifi_ssid, server->arg("ssid").c_str(), 63);
+    // Validation des champs obligatoires
+    String ssid = server->hasArg("ssid") ? server->arg("ssid") : "";
+    String anthropic = server->hasArg("anthropic") ? server->arg("anthropic") : "";
+
+    ssid.trim();
+    anthropic.trim();
+
+    if (ssid.length() == 0) {
+        server->send(400, "text/html",
+            "<h2>Erreur: SSID WiFi obligatoire</h2>"
+            "<a href='/'>Retour</a>");
+        Serial.println("Portail: SSID manquant");
+        return;
     }
-    if (server->hasArg("password")) {
-        strncpy(configManager.config.wifi_password, server->arg("password").c_str(), 63);
+    if (anthropic.length() < 10) {
+        server->send(400, "text/html",
+            "<h2>Erreur: Cle Anthropic invalide (trop courte)</h2>"
+            "<a href='/'>Retour</a>");
+        Serial.println("Portail: cle Anthropic invalide");
+        return;
     }
-    if (server->hasArg("anthropic")) {
-        strncpy(configManager.config.anthropic_key, server->arg("anthropic").c_str(), 127);
+    // Avertissement si la cle ne commence pas par "sk-ant-"
+    if (!anthropic.startsWith("sk-ant-")) {
+        Serial.println("Portail: ATTENTION cle Anthropic format inhabituel");
     }
-    if (server->hasArg("groq")) {
-        strncpy(configManager.config.groq_key, server->arg("groq").c_str(), 127);
-    }
-    if (server->hasArg("google_tts")) {
-        strncpy(configManager.config.google_tts_key, server->arg("google_tts").c_str(), 127);
-    }
+
+    // Sauvegarder les champs valides
+    copyArg(ssid, configManager.config.wifi_ssid, 64);
+    if (server->hasArg("password"))
+        copyArg(server->arg("password"), configManager.config.wifi_password, 64);
+    copyArg(anthropic, configManager.config.anthropic_key, 128);
+    if (server->hasArg("groq"))
+        copyArg(server->arg("groq"), configManager.config.groq_key, 128);
+    if (server->hasArg("google_tts"))
+        copyArg(server->arg("google_tts"), configManager.config.google_tts_key, 128);
     if (server->hasArg("tts_provider")) {
-        configManager.config.tts_provider = server->arg("tts_provider").toInt();
+        int prov = server->arg("tts_provider").toInt();
+        configManager.config.tts_provider = (prov == 1) ? 1 : 0;  // 0=Groq, 1=Google
     }
-    if (server->hasArg("lnbits_url")) {
-        strncpy(configManager.config.lnbits_host, server->arg("lnbits_url").c_str(), 127);
-    }
-    if (server->hasArg("lnbits_invoice")) {
-        strncpy(configManager.config.lnbits_invoice_key, server->arg("lnbits_invoice").c_str(), 63);
-    }
-    if (server->hasArg("lnbits_admin")) {
-        strncpy(configManager.config.lnbits_admin_key, server->arg("lnbits_admin").c_str(), 63);
-    }
+    if (server->hasArg("lnbits_url"))
+        copyArg(server->arg("lnbits_url"), configManager.config.lnbits_host, 128);
+    if (server->hasArg("lnbits_invoice"))
+        copyArg(server->arg("lnbits_invoice"), configManager.config.lnbits_invoice_key, 128);
+    if (server->hasArg("lnbits_admin"))
+        copyArg(server->arg("lnbits_admin"), configManager.config.lnbits_admin_key, 128);
+    if (server->hasArg("braiins"))
+        copyArg(server->arg("braiins"), configManager.config.braiins_token, 128);
 
     configManager.config.configured = true;
     configManager.save();
 
     server->send(200, "text/html", getSuccessPage());
-
     configComplete = true;
-    Serial.println("Configuration sauvegardée via portail");
+    Serial.println("Configuration sauvegardee via portail");
+}
+
+// Echappe les chars JSON dangereux dans un SSID
+static String escapeJson(const String& s) {
+    String out = "";
+    for (unsigned int i = 0; i < s.length(); i++) {
+        char c = s.charAt(i);
+        if (c == '"')  out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c < 32) out += ' ';
+        else out += c;
+    }
+    return out;
 }
 
 void CaptivePortal::handleScan() {
@@ -116,7 +155,8 @@ void CaptivePortal::handleScan() {
 
     for (int i = 0; i < n; i++) {
         if (i > 0) json += ",";
-        json += "{\"ssid\":\"" + WiFi.SSID(i) + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+        json += "{\"ssid\":\"" + escapeJson(WiFi.SSID(i)) +
+                "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
     }
 
     json += "]";

@@ -3,6 +3,31 @@
 
 MiningManager miningManager;
 
+// Valide qu'une string ressemble a une IP IPv4 (a.b.c.d)
+static bool isValidIPv4(const char* ip) {
+    if (!ip || strlen(ip) == 0 || strlen(ip) > 15) return false;
+    int parts = 0;
+    int val = 0;
+    bool hasDigit = false;
+    const char* p = ip;
+    while (*p) {
+        if (*p >= '0' && *p <= '9') {
+            val = val * 10 + (*p - '0');
+            hasDigit = true;
+            if (val > 255) return false;
+        } else if (*p == '.') {
+            if (!hasDigit) return false;
+            parts++;
+            val = 0;
+            hasDigit = false;
+        } else {
+            return false;  // caractere invalide
+        }
+        p++;
+    }
+    return hasDigit && parts == 3;
+}
+
 MiningManager::MiningManager() {
     minerCount = 0;
     lastRefresh = 0;
@@ -23,6 +48,12 @@ void MiningManager::begin() {
 bool MiningManager::addMiner(const char* ip) {
     if (minerCount >= MAX_MINERS) {
         Serial.println("Erreur: nombre max de mineurs atteint");
+        return false;
+    }
+
+    // Valider le format IP avant tout appel réseau
+    if (!isValidIPv4(ip)) {
+        Serial.printf("Erreur: IP invalide '%s'\n", ip);
         return false;
     }
 
@@ -262,13 +293,20 @@ void MiningManager::loadFromNVS() {
     minerCount = prefs.getInt("count", 0);
     if (minerCount > MAX_MINERS) minerCount = MAX_MINERS;
 
+    int loaded = 0;
     for (int i = 0; i < minerCount; i++) {
         char key[16];
         snprintf(key, sizeof(key), "ip%d", i);
         String ip = prefs.getString(key, "");
-        strncpy(minerIPs[i], ip.c_str(), sizeof(minerIPs[0]) - 1);
+        if (isValidIPv4(ip.c_str())) {
+            strncpy(minerIPs[loaded], ip.c_str(), sizeof(minerIPs[0]) - 1);
+            loaded++;
+        } else {
+            Serial.printf("Mining NVS: IP invalide ignoree '%s'\n", ip.c_str());
+        }
     }
+    minerCount = loaded;
 
     prefs.end();
-    Serial.printf("Mining: %d mineur(s) chargé(s) depuis NVS\n", minerCount);
+    Serial.printf("Mining: %d mineur(s) charge(s) depuis NVS\n", minerCount);
 }

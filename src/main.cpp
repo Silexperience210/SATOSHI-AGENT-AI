@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_task_wdt.h>
 #include "config.h"
 #include "display.h"
 #include "captive_portal.h"
@@ -46,6 +47,14 @@ unsigned long nextBlinkDelay = 0;  // Délai avant prochain clignement
 int wifiRetryCount = 0;
 const int MAX_WIFI_RETRIES = 20;
 const unsigned long DATA_REFRESH_INTERVAL = 60000;
+
+// Watchdog
+#define WDT_TIMEOUT_S 30
+
+// Reconnexion WiFi sans reset config
+bool isFirstConnection = true;
+unsigned long lastWifiReconnectAttempt = 0;
+int wifiReconnectBackoffMs = 5000;  // Backoff initial: 5s
 
 // Pin du bouton (backup si wake word ne fonctionne pas)
 #define BUTTON_PIN 0  // Boot button sur ESP32-S3
@@ -92,6 +101,11 @@ volatile bool dialogueInterrupted = false;
 void setup() {
     Serial.begin(115200);
     delay(500);
+
+    // Watchdog 30s - redémarre si loop() est bloquée
+    esp_task_wdt_init(WDT_TIMEOUT_S, true);
+    esp_task_wdt_add(NULL);
+
     Serial.println("\n\n========================================");
     Serial.println("   SATOSHI AGENT AI - Assistant Bitcoin Vocal");
     Serial.println("     Version SATOSHI AGENT AI ESP32-S3 2.8\"");
@@ -130,13 +144,17 @@ void setup() {
 
 void connectToWiFi() {
     display.showConnecting(configManager.config.wifi_ssid);
+    rgbLed.setStatus(LED_WIFI_CONNECTING);
 
+    WiFi.disconnect(true);
+    delay(100);
     WiFi.mode(WIFI_STA);
     WiFi.begin(configManager.config.wifi_ssid, configManager.config.wifi_password);
 
-    Serial.printf("Connexion a %s", configManager.config.wifi_ssid);
+    Serial.printf("Connexion a %s...\n", configManager.config.wifi_ssid);
     wifiRetryCount = 0;
     stateTimer = millis();
+    wifiReconnectBackoffMs = 5000;
 }
 
 void refreshBitcoinData() {
@@ -659,19 +677,15 @@ void loop() {
             break;
 
         case STATE_CONNECTING:
+            rgbLed.update();  // Anime LED bleue clignotante
+
             if (WiFi.status() == WL_CONNECTED) {
                 String ip = WiFi.localIP().toString();
-                Serial.printf("\nConnecté! IP: %s\n", ip.c_str());
+                Serial.printf("\nConnecte! IP: %s\n", ip.c_str());
                 display.showConnected(ip.c_str());
+                isFirstConnection = false;
 
-                // Flash LED verte pour indiquer connexion WiFi
-                rgbLed.begin();
-                for (int i = 0; i < 3; i++) {
-                    rgbLed.setGreen(150);
-                    delay(200);
-                    rgbLed.off();
-                    delay(200);
-                }
+                rgbLed.setStatus(LED_WIFI_CONNECTED);
                 delay(400);
 
                 // Initialiser les APIs
@@ -723,13 +737,22 @@ void loop() {
                 Serial.print(".");
 
                 if (wifiRetryCount >= MAX_WIFI_RETRIES) {
-                    Serial.println("\nÉchec connexion WiFi");
-                    display.showError("WiFi non accessible");
-                    delay(3000);
-
-                    configManager.reset();
-                    currentState = STATE_SETUP_PORTAL;
-                    captivePortal.begin();
+                    Serial.println("\nEchec connexion WiFi");
+                    if (isFirstConnection) {
+                        // Premiere connexion echouée → portail config
+                        display.showError("WiFi non accessible");
+                        delay(3000);
+                        configManager.reset();
+                        currentState = STATE_SETUP_PORTAL;
+                        captivePortal.begin();
+                    } else {
+                        // Reconnexion échouée → on réessaie avec backoff
+                        display.showError("WiFi perdu - retry...");
+                        Serial.printf("Backoff %ds avant nouvelle tentative\n", wifiReconnectBackoffMs / 1000);
+                        delay(wifiReconnectBackoffMs);
+                        wifiReconnectBackoffMs = min(wifiReconnectBackoffMs * 2, 60000);  // max 60s
+                        connectToWiFi();
+                    }
                 }
             }
             break;
@@ -738,6 +761,7 @@ void loop() {
             refreshBitcoinData();
 
             currentState = STATE_READY;
+            rgbLed.setStatus(LED_IDLE);
             display.showSatoshiReady();
 
             Serial.println("\n========================================");
@@ -979,14 +1003,19 @@ void loop() {
                 buttonPressed = false;
             }
 
-            // Vérifier la connexion WiFi
+            // Vérifier la connexion WiFi (avec backoff)
             if (WiFi.status() != WL_CONNECTED) {
-                Serial.println("WiFi déconnecté - reconnexion...");
-                if (useWakeWord) {
-                    wakeWord.pause();
+                unsigned long now = millis();
+                if (now - lastWifiReconnectAttempt > (unsigned long)wifiReconnectBackoffMs) {
+                    lastWifiReconnectAttempt = now;
+                    Serial.println("WiFi deconnecte - tentative reconnexion...");
+                    rgbLed.setStatus(LED_WIFI_CONNECTING);
+                    if (useWakeWord) {
+                        wakeWord.pause();
+                    }
+                    currentState = STATE_CONNECTING;
+                    connectToWiFi();
                 }
-                currentState = STATE_CONNECTING;
-                connectToWiFi();
             }
 
             // Rafraîchir les données périodiquement
@@ -1016,6 +1045,9 @@ void loop() {
             break;
     }
 
+    // Nourrir le watchdog + animer LED
+    esp_task_wdt_reset();
+    rgbLed.update();
     delay(10);
 }
 
