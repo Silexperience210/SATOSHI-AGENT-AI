@@ -168,8 +168,40 @@ void Display::drawSpeakerIcon(int x, int y, bool active) {
 }
 
 void Display::showWelcome() {
-    // Animation du masque Guy Fawkes
-    guyFawkes.playStartupAnimation(gfx, SCREEN_WIDTH, SCREEN_HEIGHT);
+    // Splash screen Bitcoin minimaliste — dessin instantané, aucun delay
+    gfx->fillScreen(0x0000);  // Noir pur
+
+    int cx = SCREEN_WIDTH / 2;   // 160
+    int cy = SCREEN_HEIGHT / 2 - 15;  // 105
+
+    // Glow orange concentrique (Bitcoin coin)
+    gfx->fillCircle(cx, cy, 58, 0x1000);  // rouge très sombre
+    gfx->fillCircle(cx, cy, 52, 0x2100);  // orange très sombre
+    gfx->fillCircle(cx, cy, 46, 0x5200);  // orange sombre
+    gfx->fillCircle(cx, cy, 40, 0xA400);  // orange moyen
+    gfx->fillCircle(cx, cy, 34, 0xD520);  // orange vif
+    gfx->fillCircle(cx, cy, 28, 0xFD20);  // orange Bitcoin
+
+    // Lettre B centrée (symbole Bitcoin)
+    gfx->setTextColor(0xFFFF);  // Blanc
+    gfx->setTextSize(4);
+    gfx->setCursor(cx - 11, cy - 14);
+    gfx->print("B");
+
+    // Ligne séparatrice fine orange
+    gfx->drawFastHLine(cx - 70, cy + 52, 140, 0xFD20);
+
+    // Titre SATOSHI
+    gfx->setTextColor(0xFD20);  // Orange Bitcoin
+    gfx->setTextSize(3);
+    gfx->setCursor(cx - 63, cy + 62);
+    gfx->print("SATOSHI");
+
+    // Sous-titre
+    gfx->setTextColor(0x8410);  // Gris
+    gfx->setTextSize(1);
+    gfx->setCursor(cx - 62, cy + 95);
+    gfx->print("Bitcoin Voice Assistant");
 }
 
 void Display::showSetupMode(const char* ssid, const char* password) {

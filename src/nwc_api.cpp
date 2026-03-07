@@ -5,6 +5,7 @@
 #include <mbedtls/sha256.h>
 #include <ArduinoJson.h>
 #include <esp_random.h>
+#include <esp_task_wdt.h>
 #include <HTTPClient.h>
 
 // micro-ecc pour ECDH secp256k1
@@ -473,9 +474,18 @@ String NWCClient::wsReceiveUntil(const char* needle, unsigned long timeoutMs) {
     if (!wsClient || !wsConnected) return "";
 
     String accumulated = "";
+    accumulated.reserve(512);
     unsigned long start = millis();
 
     while (millis() - start < timeoutMs) {
+        esp_task_wdt_reset();  // nourrir WDT pendant attente longue
+
+        // Stopper si accumulated trop grand (évite corruption heap)
+        if (accumulated.length() > 4096) {
+            lastError = "NWC: reponse trop grande";
+            return "";
+        }
+
         if (!wsClient->available()) {
             delay(10);
             continue;

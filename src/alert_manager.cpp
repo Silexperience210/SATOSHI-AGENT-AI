@@ -52,11 +52,12 @@ bool AlertManager::checkAll(String& msgOut) {
         if (checkMiners(msgOut)) return true;
     }
 
-    // Paiements entrants NWC
-    if (now - lastPaymentCheck >= 30000) {
-        lastPaymentCheck = now;
-        if (checkIncomingPayment(msgOut)) return true;
-    }
+    // Paiements entrants NWC — désactivé (list_transactions bloque 15s et crashe)
+    // Utiliser "quel est mon solde" par commande vocale à la place
+    // if (now - lastPaymentCheck >= 30000) {
+    //     lastPaymentCheck = now;
+    //     if (checkIncomingPayment(msgOut)) return true;
+    // }
 
     return false;
 }
