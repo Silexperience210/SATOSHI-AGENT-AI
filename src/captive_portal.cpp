@@ -125,12 +125,6 @@ void CaptivePortal::handleSave() {
         configManager.config.price_alert_high = server->arg("price_alert_high").toFloat();
     if (server->hasArg("price_alert_low"))
         configManager.config.price_alert_low = server->arg("price_alert_low").toFloat();
-    if (server->hasArg("lnbits_url"))
-        copyArg(server->arg("lnbits_url"), configManager.config.lnbits_host, 128);
-    if (server->hasArg("lnbits_invoice"))
-        copyArg(server->arg("lnbits_invoice"), configManager.config.lnbits_invoice_key, 128);
-    if (server->hasArg("lnbits_admin"))
-        copyArg(server->arg("lnbits_admin"), configManager.config.lnbits_admin_key, 128);
     if (server->hasArg("braiins"))
         copyArg(server->arg("braiins"), configManager.config.braiins_token, 128);
     if (server->hasArg("nostr_privkey"))
@@ -334,31 +328,19 @@ String CaptivePortal::getConfigPage() {
             </div>
 
             <div class="card">
-                <h2>LNbits <span class="optional">(legacy, optionnel)</span></h2>
+                <h2>&#9889; Nostr + LN Markets</h2>
                 <div class="form-group">
-                    <label>URL LNbits</label>
-                    <input type="url" name="lnbits_url" placeholder="https://legend.lnbits.com">
-                </div>
-                <div class="form-group">
-                    <label>Invoice Key</label>
-                    <input type="text" name="lnbits_invoice">
-                </div>
-                <div class="form-group">
-                    <label>Admin Key</label>
-                    <input type="text" name="lnbits_admin">
-                </div>
-            </div>
-
-            <div class="card">
-                <h2>&#9889; Nostr <span class="optional">(optionnel)</span></h2>
-                <div class="form-group">
-                    <label>Cle privee Nostr (nsec1... ou hex 64 chars)</label>
-                    <input type="password" name="nostr_privkey" placeholder="nsec1... ou a1b2c3...">
-                    <small style="color:#aaa;">Laisser vide pour generer automatiquement</small>
+                    <label>Cle privee Nostr <span class="optional">(hex 64 chars — laisser vide pour auto-generer)</span></label>
+                    <input type="password" name="nostr_privkey" placeholder="a1b2c3... (64 chars hex)">
+                    <small style="color:#aaa;">Cle Nostr = identite sur Nostr ET cle LNURL-auth pour LN Markets. Auto-generee si vide.</small>
                 </div>
                 <div class="form-group">
                     <label>Relay Nostr</label>
                     <input type="text" name="nostr_relay" placeholder="wss://relay.damus.io">
+                </div>
+                <div class="form-group">
+                    <label>LN Markets <span class="optional">(connexion auto via cle Nostr — pas de token a entrer)</span></label>
+                    <small style="color:#5f5;">Dis "connecte-moi a LN Markets" pour t&#39;authentifier automatiquement via ta cle Nostr (LNURL-auth).</small>
                 </div>
             </div>
 

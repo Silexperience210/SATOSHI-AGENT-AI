@@ -93,9 +93,6 @@ struct SatoshiConfig {
     char anthropic_key[128];
     char groq_key[128];        // Pour Groq Whisper (STT) et Groq TTS
     char google_tts_key[128];  // Pour Google Cloud TTS (optionnel)
-    char lnbits_host[128];
-    char lnbits_invoice_key[128];
-    char lnbits_admin_key[128];
     char braiins_token[128];   // Token API Braiins Pool
     char nwc_string[512];      // Nostr Wallet Connect string (remplace LNbits)
     char nostr_privkey[64];    // Cle privee Nostr (hex 32 bytes = 64 chars)

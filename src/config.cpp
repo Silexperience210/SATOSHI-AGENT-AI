@@ -15,9 +15,6 @@ void ConfigManager::begin() {
     String anthropic = prefs.getString("anthropic", "");
     String groq = prefs.getString("groq", "");
     String googleTts = prefs.getString("google_tts", DEFAULT_GOOGLE_TTS_KEY);
-    String lnHost = prefs.getString("lnbits_host", "");
-    String lnInv = prefs.getString("lnbits_inv", "");
-    String lnAdm = prefs.getString("lnbits_adm", "");
     String braiins = prefs.getString("braiins", "");
     String nwcStr = prefs.getString("nwc_string", "");
     String nostrPrivkey = prefs.getString("nostr_privkey", "");
@@ -32,9 +29,6 @@ void ConfigManager::begin() {
     strncpy(config.anthropic_key, anthropic.c_str(), 127);
     strncpy(config.groq_key, groq.c_str(), 127);
     strncpy(config.google_tts_key, googleTts.c_str(), 127);
-    strncpy(config.lnbits_host, lnHost.c_str(), 127);
-    strncpy(config.lnbits_invoice_key, lnInv.c_str(), 127);
-    strncpy(config.lnbits_admin_key, lnAdm.c_str(), 127);
     strncpy(config.braiins_token, braiins.c_str(), 127);
     strncpy(config.nwc_string, nwcStr.c_str(), 511);
     strncpy(config.nostr_privkey, nostrPrivkey.c_str(), 63);
@@ -53,7 +47,7 @@ void ConfigManager::begin() {
     Serial.printf("Anthropic key: %s\n", strlen(config.anthropic_key) > 4 ? "[defini]" : "(vide)");
     Serial.printf("Groq key: %s\n", strlen(config.groq_key) > 4 ? "[defini]" : "(vide)");
     Serial.printf("NWC: %s\n", strlen(config.nwc_string) > 10 ? "[configure]" : "(non configure)");
-    Serial.printf("LNbits host: %s\n", config.lnbits_host[0] ? config.lnbits_host : "(vide)");
+    Serial.printf("NWC configure: %s\n", strlen(config.nwc_string) > 10 ? "oui" : "non");
 }
 
 void ConfigManager::save() {
@@ -62,9 +56,6 @@ void ConfigManager::save() {
     prefs.putString("anthropic", config.anthropic_key);
     prefs.putString("groq", config.groq_key);
     prefs.putString("google_tts", config.google_tts_key);
-    prefs.putString("lnbits_host", config.lnbits_host);
-    prefs.putString("lnbits_inv", config.lnbits_invoice_key);
-    prefs.putString("lnbits_adm", config.lnbits_admin_key);
     prefs.putString("braiins", config.braiins_token);
     prefs.putString("nwc_string", config.nwc_string);
     prefs.putString("nostr_privkey", config.nostr_privkey);

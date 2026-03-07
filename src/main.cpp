@@ -15,7 +15,6 @@
 #include "whisper_api.h"
 #include "wake_word.h"
 #include "touch.h"
-#include "lnbits_api.h"
 // es8311.h remplacé par freenove_es8311.h dans audio.cpp
 #include "keyboard.h"
 #include "rgb_led.h"
@@ -319,12 +318,10 @@ void refreshBitcoinData() {
     bitcoinAPI.fetchHashRate();
     bitcoinAPI.fetchLightningStats();
 
-    // NWC: rafraichir le solde si configure (sinon fallback LNbits)
+    // Rafraichir le solde NWC si configure
     if (nwcAPI.isConfigured()) {
         NWCBalance bal;
         nwcAPI.getBalance(bal);
-    } else {
-        lnbitsAPI.fetchBalance();
     }
 
     String context = buildBitcoinContext();
@@ -435,18 +432,11 @@ String buildBitcoinContext() {
         context += buf;
     }
 
-    // Solde wallet: NWC (prioritaire) ou LNbits (legacy)
+    // Solde wallet NWC
     if (nwcAPI.isConfigured() && nwcAPI.cachedBalance.valid) {
         char buf[128];
         snprintf(buf, sizeof(buf), "- Wallet NWC: %s\n", nwcAPI.formatBalance().c_str());
         context += buf;
-    } else {
-        WalletBalance lnBalance = lnbitsAPI.getBalance();
-        if (lnBalance.valid) {
-            char buf[128];
-            snprintf(buf, sizeof(buf), "- Wallet LNbits: %s\n", lnbitsAPI.formatBalance().c_str());
-            context += buf;
-        }
     }
 
     return context;
@@ -577,7 +567,7 @@ bool executeClaudeAction(const String& response) {
                 display.showMessage("PAIEMENT", msg);
                 delay(500);
 
-                // Exécuter le paiement via NWC (ou LNbits si NWC non configure)
+                // Paiement via NWC
                 bool success = false;
                 String payError = "";
                 if (nwcAPI.isConfigured()) {
@@ -593,16 +583,8 @@ bool executeClaudeAction(const String& response) {
                         delay(2000);
                     }
                 } else {
-                    if (address.startsWith("lnbc") || address.startsWith("LNBC")) {
-                        success = lnbitsAPI.payInvoice(address.c_str());
-                        if (!success) payError = lnbitsAPI.getLastError();
-                    } else if (address.indexOf('@') > 0) {
-                        success = lnbitsAPI.payLnAddress(address.c_str(), amount);
-                        if (!success) payError = lnbitsAPI.getLastError();
-                    } else {
-                        display.showError("Format adresse?");
-                        delay(2000);
-                    }
+                    display.showError("NWC non configure");
+                    delay(2000);
                 }
 
                 if (success) {
@@ -646,8 +628,7 @@ bool executeClaudeAction(const String& response) {
             invoiceOk = nwcAPI.makeInvoice(amount, "SATOSHI Receive", bolt11);
             if (!invoiceOk) invoiceError = nwcAPI.getLastError();
         } else {
-            invoiceOk = lnbitsAPI.createInvoice(amount, "SATOSHI Receive", bolt11);
-            if (!invoiceOk) invoiceError = lnbitsAPI.getLastError();
+            invoiceError = "NWC non configure";
         }
 
         if (invoiceOk) {
@@ -687,23 +668,15 @@ bool executeClaudeAction(const String& response) {
 
         display.showMessage("STATS", "Chargement...");
 
-        // Stats via NWC ou LNbits
+        // Stats via NWC
         if (nwcAPI.isConfigured()) {
             NWCBalance bal;
             nwcAPI.getBalance(bal);
             char statsMsg[100];
             snprintf(statsMsg, sizeof(statsMsg), "Solde NWC:\n%s", nwcAPI.formatBalance().c_str());
             display.showMessage("WALLET NWC", statsMsg);
-        } else if (lnbitsAPI.fetchStats()) {
-            WalletStats stats = lnbitsAPI.getStats();
-            char statsMsg[200];
-            snprintf(statsMsg, sizeof(statsMsg),
-                     "7 jours:\n+%lld / -%lld sats\n(%d tx)\n\n30 jours:\n+%lld / -%lld sats\n(%d tx)",
-                     stats.received7d, stats.spent7d, stats.txCount7d,
-                     stats.received30d, stats.spent30d, stats.txCount30d);
-            display.showMessage("WALLET STATS", statsMsg);
         } else {
-            display.showError("Pas de wallet configure");
+            display.showError("NWC non configure");
         }
 
         // Attendre toucher
@@ -1388,7 +1361,6 @@ void loop() {
                 // Initialiser les APIs
                 claudeAPI.begin();
                 bitcoinAPI.begin();
-                lnbitsAPI.begin();
                 whisperAPI.begin();
                 miningManager.begin();
 
@@ -1619,8 +1591,6 @@ void loop() {
                         bool invOk = false;
                         if (nwcAPI.isConfigured()) {
                             invOk = nwcAPI.makeInvoice(21, "SATOSHI 21 sats", bolt11);
-                        } else {
-                            invOk = lnbitsAPI.createInvoice(21, "SATOSHI 21 sats", bolt11);
                         }
                         if (invOk) {
                             Serial.println("Invoice créée: " + bolt11);
