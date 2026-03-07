@@ -1,6 +1,6 @@
 # SATOSHI AGENT AI
 
-> Assistant vocal Bitcoin & Lightning sur ESP32-S3 — Powered by Claude AI
+> Bitcoin & Lightning voice assistant on ESP32-S3 — Powered by Claude AI
 
 [![Web Flasher](https://img.shields.io/badge/Flash-Web%20Flasher-orange)](https://silexperience210.github.io/SATOSHI-AGENT-AI/)
 [![License](https://img.shields.io/badge/License-CeCILL-blue)](LICENSE)
@@ -8,79 +8,83 @@
 
 ---
 
-## Présentation
+## What is it?
 
-SATOSHI est un assistant vocal Bitcoin embarqué sur ESP32-S3. Il répond à la voix ("SATOSHI"), consulte les données Bitcoin en temps réel, gère un wallet Lightning, poste sur Nostr, et peut même héberger son propre relay Nostr local.
+SATOSHI is a Bitcoin voice assistant running entirely on an ESP32-S3. It wakes up on the word "SATOSHI", understands natural language, answers questions about Bitcoin in real time, manages a Lightning wallet, trades on LN Markets, swaps via Boltz, posts on Nostr, and can even host its own local Nostr relay.
 
-**Tout tourne sur le microcontrôleur** — pas de serveur, pas de cloud autre que les APIs Bitcoin/Claude/TTS.
+**Everything runs on the microcontroller** — no server, no cloud except Bitcoin/Claude/TTS APIs.
 
 ---
 
 ## Features
 
-### Intelligence & Voix
-- **Wake word "SATOSHI"** — activation vocale mains-libres (I2S microphone)
-- **Claude AI (Anthropic)** — conversations intelligentes avec contexte Bitcoin temps réel
-- **Streaming SSE** — latence < 1s sur la première phrase (TTS déclenché phrase par phrase)
-- **TTS multi-providers** — Groq, Google TTS, ou OpenAI TTS
-- **STT Whisper** — transcription vocale via Groq Whisper API
-- **Mémoire sémantique** — Claude extrait et mémorise des faits durables sur l'utilisateur (SPIFFS `/satoshi_facts.json`)
+### Voice & Intelligence
+- **Wake word "SATOSHI"** — hands-free activation via I2S microphone
+- **Claude AI (Anthropic)** — intelligent conversations with real-time Bitcoin context
+- **SSE Streaming** — first sentence spoken in < 1s (TTS triggered sentence by sentence)
+- **Multi-provider TTS** — Groq, Google TTS, or OpenAI TTS
+- **Whisper STT** — voice transcription via Groq Whisper API
+- **Semantic memory** — Claude extracts and remembers persistent facts about you (SPIFFS `/satoshi_facts.json`)
 
 ### Bitcoin & Lightning
-- **Prix BTC temps réel** — via mempool.space (prix, variation %, hauteur de bloc)
-- **Fear & Greed Index** — sentiment marché mis à jour toutes les heures (api.alternative.me)
-- **Frais réseau** — eco / mid / fast en sat/vB
-- **Dashboard holographique** — sparkline 60min, barre de fees colorée, countdown prochain bloc, hashrate réseau
-- **Wallet Lightning NWC** — paiements et réceptions via Nostr Wallet Connect (NIP-47)
-- **LNbits** — intégration directe LNbits wallet
-- **Braiins / Bitaxe** — monitoring mining pool et mineurs locaux
+- **Real-time BTC price** — via mempool.space (price, % change, block height)
+- **Fear & Greed Index** — market sentiment updated hourly (api.alternative.me)
+- **Network fees** — eco / mid / fast in sat/vB
+- **Holographic dashboard** — 60min sparkline, color-coded fee bars, next block countdown, network hashrate
+- **Lightning wallet via NWC** — pay and receive via Nostr Wallet Connect (NIP-47)
+- **Braiins / Bitaxe** — mining pool and local miner monitoring
+
+### Swaps & Trading
+- **Boltz Exchange** — vocal Lightning ↔ on-chain swaps (reverse + submarine)
+- **LN Markets** — full vocal futures trading (long/short, open/close/list, deposit/withdraw)
+- **LNURL-auth** — automatic authentication via your Nostr key, no token to configure
 
 ### Nostr
-- **Client Nostr vocal** — "poste sur Nostr : Bitcoin à 100k" → note publiée (NIP-01)
-- **Lecture des mentions** — "lis mes mentions" → affiche les dernières mentions
-- **Zap vocal** — "zappe 21 sats à Alice" (NIP-57, via NWC)
-- **Relay Nostr embarqué** — `ws://IP:8080`, activation vocale, NIP-01 complet (stockage SPIFFS, 200 events max)
-- **Clé Nostr auto-générée** — générée au premier démarrage, sauvegardée en NVS
+- **Vocal Nostr client** — "post on Nostr: Bitcoin at 100k" → kind:1 note published (NIP-01)
+- **Read mentions** — "read my mentions" → displays latest mentions
+- **Vocal zap** — "zap 21 sats to Alice" (NIP-57, via NWC)
+- **Embedded Nostr relay** — `ws://IP:8080`, voice-activated, full NIP-01 (SPIFFS storage, 200 events max)
+- **Auto-generated Nostr key** — generated on first boot, saved to NVS. Same key used for LNURL-auth on LN Markets.
 
-### Affichage & LED
-- **Face ₿ animée** — yeux Bitcoin (cercle + logo ₿), lip-sync pendant la parole (amplitude RMS audio)
-- **Dashboard BTC** — navigation swipe gauche/droite (Ready ↔ Dashboard ↔ Face ₿)
-- **LED WS2812** — comportement par état :
-  - Idle : respiration bleue douce
-  - Écoute : vert pulsant
-  - Traitement Claude : **orange fort respirant (40→255, 600ms)** ← nouveau
-  - Parole : orange avec amplitude audio
-  - Relay actif : **violet fixe** ← nouveau
-  - Erreur : rouge
+### Display & LED
+- **Animated ₿ face** — Bitcoin eyes (circle + ₿ logo), lip-sync during speech (audio RMS amplitude)
+- **BTC Dashboard** — swipe left/right navigation (Ready ↔ Dashboard ↔ ₿ Face)
+- **WS2812 LED** — state indicator:
+  - Idle: soft blue breathing
+  - Listening: green pulse
+  - AI processing: **strong orange breathing (40→255, 600ms)**
+  - Speaking: orange with audio amplitude
+  - Relay active: **fixed violet**
+  - Error: red
 
 ---
 
 ## Hardware
 
-| Composant | Détails |
+| Component | Details |
 |---|---|
-| **Microcontrôleur** | ESP32-S3 (Freenove FNK0085 avec écran 2.8" intégré) |
-| **Écran** | ILI9341V — 320×240 px, landscape, capacitive touch |
-| **LED** | WS2812 RGB sur GPIO42 |
-| **Microphone** | I2S (intégré ou externe) |
-| **Haut-parleur** | 8Ω / 3W (I2S ampli) |
-| **Alimentation** | 5V USB ou batterie LiPo |
+| **Microcontroller** | ESP32-S3 (Freenove FNK0085 with built-in 2.8" screen) |
+| **Display** | ILI9341V — 320×240 px, landscape, capacitive touch |
+| **LED** | WS2812 RGB on GPIO42 |
+| **Microphone** | I2S (built-in or external) |
+| **Speaker** | 8Ω / 3W (I2S amp) |
+| **Power** | 5V USB or LiPo battery |
 
-Achat : [Freenove ESP32-S3 2.8" Touchscreen (FNK0085)](https://www.freenove.com/product/fnk0085/)
+Buy: [Freenove ESP32-S3 2.8" Touchscreen (FNK0085)](https://www.freenove.com/product/fnk0085/)
 
 ---
 
-## Flasher le firmware
+## Flash the firmware
 
-### Option 1 — Web Flasher (recommandé, sans installation)
+### Option 1 — Web Flasher (recommended, no install required)
 
-1. Ouvrir [**https://silexperience210.github.io/SATOSHI-AGENT-AI/**](https://silexperience210.github.io/SATOSHI-AGENT-AI/) dans Chrome
-2. Connecter l'ESP32-S3 en USB
-3. Cliquer "Connect" et suivre les instructions
+1. Open [**https://silexperience210.github.io/SATOSHI-AGENT-AI/**](https://silexperience210.github.io/SATOSHI-AGENT-AI/) in Chrome
+2. Connect your ESP32-S3 via USB
+3. Click "Connect" and follow the instructions
 
-> Requiert un navigateur Chromium (Chrome, Edge, Brave) — Web Serial API
+> Requires a Chromium-based browser (Chrome, Edge, Brave) — Web Serial API
 
-### Option 2 — esptool (ligne de commande)
+### Option 2 — esptool (command line)
 
 ```bash
 pip install esptool
@@ -91,7 +95,7 @@ esptool.py --chip esp32s3 --port COMx write_flash \
   0x10000 firmware/firmware.bin
 ```
 
-### Option 3 — Build depuis les sources
+### Option 3 — Build from source
 
 ```bash
 git clone https://github.com/Silexperience210/SATOSHI-AGENT-AI.git
@@ -103,52 +107,61 @@ pio run --target upload
 
 ## Configuration
 
-Au premier démarrage, SATOSHI crée un point d'accès WiFi **SATOSHI-AGENT-AI**.
+On first boot, SATOSHI creates a WiFi access point **SATOSHI-Setup**.
 
-1. Se connecter à ce réseau
-2. Ouvrir `http://192.168.4.1` dans un navigateur
-3. Remplir les champs :
+1. Connect to that network
+2. Open `http://192.168.4.1` in a browser
+3. Fill in the fields:
 
-| Champ | Description |
+| Field | Description |
 |---|---|
-| WiFi SSID / Password | Réseau WiFi domicile |
+| WiFi SSID / Password | Your home WiFi network |
 | **Anthropic API Key** | [console.anthropic.com](https://console.anthropic.com) |
-| Groq API Key | TTS/STT rapide (gratuit) — [console.groq.com](https://console.groq.com) |
-| NWC String | `nostr+walletconnect://...` — wallet Lightning via NWC |
-| LNbits URL + Key | Optionnel, pour LNbits wallet |
-| Braiins Token | Optionnel, pour mining pool |
-| Bitaxe IP | Optionnel, monitoring mineur local |
-| **Nostr Private Key** | Hex 32 bytes — auto-généré si vide |
-| **Nostr Relay URL** | Default : `wss://relay.damus.io` |
+| Groq API Key | Fast TTS/STT (free tier) — [console.groq.com](https://console.groq.com) |
+| **NWC String** | `nostr+walletconnect://...` — Lightning wallet via Nostr Wallet Connect |
+| Braiins Token | Optional — mining pool monitoring |
+| Bitaxe IP | Optional — local miner monitoring |
+| **Nostr Private Key** | Hex 32 bytes — auto-generated if empty |
+| **Nostr Relay URL** | Default: `wss://relay.damus.io` |
+
+> **No LNbits needed.** NWC handles everything: pay, receive, balance. Your Nostr key also serves as your LNURL-auth identity on LN Markets — no separate token required.
 
 ---
 
-## Navigation tactile
+## Touch navigation
 
-| Zone de toucher | Action |
+| Touch zone | Action |
 |---|---|
-| Bord gauche (x < 80) | Afficher Dashboard BTC |
-| Centre (x 80–240) | Lancer une interaction vocale |
-| Bord droit (x > 240) | Afficher Face ₿ animée en veille |
+| Left edge (x < 80) | Show BTC Dashboard |
+| Center (x 80–240) | Start voice interaction |
+| Right edge (x > 240) | Show animated ₿ face in idle |
 
-3 points indicateurs en bas de l'écran : `● ○ ○` Ready / `○ ● ○` Dashboard / `○ ○ ●` Face
+Three indicator dots at the bottom of the screen: `● ○ ○` Ready / `○ ● ○` Dashboard / `○ ○ ●` Face
 
 ---
 
-## Commandes vocales
+## Voice commands
 
-| Commande | Action |
+| Command | Action |
 |---|---|
-| "Quel est le prix du Bitcoin ?" | Prix, variation, stats réseau |
-| "Envoie 100 sats à bob@wallet.com" | Paiement Lightning |
-| "Je veux recevoir 500 sats" | Génère un QR code BOLT11 |
-| "Mes stats wallet" | Solde et historique |
-| "Statut de mes mineurs" | Hashrate Bitaxe / Braiins |
-| "Poste sur Nostr : [message]" | Publie une note kind:1 |
-| "Lis mes mentions" | Affiche les dernières mentions |
-| "Zappe 21 sats à npub1..." | Zap Lightning via Nostr |
-| "Active le relay" | Démarre le relay Nostr local (ws://IP:8080) |
-| "Désactive le relay" | Arrête le relay |
+| "What is the Bitcoin price?" | Price, change, network stats |
+| "Send 100 sats to bob@wallet.com" | Lightning payment via NWC |
+| "I want to receive 500 sats" | Generates a BOLT11 QR code |
+| "My wallet stats" | Balance and history |
+| "Mining status" | Bitaxe / Braiins hashrate, power, temp |
+| "Post on Nostr: [message]" | Publishes a kind:1 note |
+| "Read my mentions" | Displays latest Nostr mentions |
+| "Zap 21 sats to npub1..." | Lightning zap via Nostr |
+| "Activate the relay" | Starts local Nostr relay (ws://IP:8080) |
+| "Swap 50000 sats to bc1q..." | Boltz reverse swap (Lightning → on-chain) |
+| "Swap 50000 sats from on-chain" | Boltz submarine swap (on-chain → Lightning) |
+| "Connect to LN Markets" | LNURL-auth via Nostr key, no token needed |
+| "Long 50 dollars BTC leverage 10" | Opens a futures position |
+| "Short 100 dollars BTC leverage 5" | Opens a short position |
+| "Close all positions" | Closes all open futures |
+| "My LN Markets positions" | Lists open trades with P&L |
+| "Deposit 10000 sats on LN Markets" | Pays deposit invoice via NWC automatically |
+| "Withdraw 5000 sats from LN Markets" | LNURL-withdraw |
 
 ---
 
@@ -156,50 +169,54 @@ Au premier démarrage, SATOSHI crée un point d'accès WiFi **SATOSHI-AGENT-AI**
 
 ```
 src/
-├── main.cpp              — Orchestration états, boucle principale
-├── config.h/.cpp         — Configuration NVS (Preferences)
-├── captive_portal.cpp    — WiFi setup + portail web
+├── main.cpp                 — State machine, main loop, action dispatcher
+├── config.h/.cpp            — NVS configuration (Preferences)
+├── captive_portal.cpp       — WiFi setup + web portal
 │
-├── claude_api.h/.cpp     — API Claude (streaming SSE, system prompt Bitcoin)
-├── tts_google.cpp        — Text-to-Speech (Groq/Google/OpenAI)
-├── keyboard.h/.cpp       — Wake word + I2S microphone
+├── claude_api.h/.cpp        — Claude API (SSE streaming, Bitcoin system prompt)
+├── tts_google.cpp           — Text-to-Speech (Groq/Google/OpenAI)
+├── keyboard.h/.cpp          — Wake word + I2S microphone
 │
-├── bitcoin_api.h/.cpp    — mempool.space (prix, fees, blocs, hashrate)
-├── fear_greed.h/.cpp     — Fear & Greed Index (api.alternative.me)
-├── price_history.h/.cpp  — Ring buffer 60 points sparkline (SPIFFS)
-├── mining_manager.cpp    — Braiins + Bitaxe monitoring
+├── bitcoin_api.h/.cpp       — mempool.space (price, fees, blocks, hashrate)
+├── fear_greed.h/.cpp        — Fear & Greed Index (api.alternative.me)
+├── price_history.h/.cpp     — 60-point ring buffer sparkline (SPIFFS)
+├── mining_manager.cpp       — Braiins + Bitaxe monitoring
 │
-├── nwc_api.h/.cpp        — Nostr Wallet Connect NIP-47 (paiements Lightning)
-├── nostr_client.h/.cpp   — Client Nostr vocal (post/read/zap, NIP-01)
-├── nostr_relay.h/.cpp    — Relay Nostr embarqué (ws://IP:8080, NIP-01)
-├── schnorr.h/.cpp        — Schnorr BIP-340 (mbedtls + micro-ecc secp256k1)
+├── nwc_api.h/.cpp           — Nostr Wallet Connect NIP-47 (Lightning payments)
+├── nostr_client.h/.cpp      — Vocal Nostr client (post/read/zap, NIP-01)
+├── nostr_relay.h/.cpp       — Embedded Nostr relay (ws://IP:8080, NIP-01)
+├── schnorr.h/.cpp           — Schnorr BIP-340 (mbedtls + micro-ecc secp256k1)
 │
-├── display.h/.cpp        — Écran ILI9341V : face ₿ animée + dashboard
-├── rgb_led.h/.cpp        — LED WS2812 GPIO42 (états + animations)
-├── touch.h/.cpp          — Capacitive touch (swipe detection)
+├── lnurl_auth.h/.cpp        — LNURL-auth LUD-04 (secp256k1 auto-auth, no token)
+├── boltz_api.h/.cpp         — Boltz Exchange v2 (Lightning ↔ on-chain swaps)
+├── lnmarkets_api.h/.cpp     — LN Markets API v2 (full futures trading)
 │
-└── semantic_memory.h/.cpp — Mémoire sémantique (faits extraits par Claude)
+├── display.h/.cpp           — ILI9341V: animated ₿ face + holographic dashboard
+├── rgb_led.h/.cpp           — WS2812 GPIO42 (states + animations)
+├── touch.h/.cpp             — Capacitive touch (swipe detection)
+│
+└── semantic_memory.h/.cpp   — Semantic memory (facts extracted by Claude)
 ```
 
 ---
 
-## Librairies
+## Libraries
 
-- `arduino-libraries/Arduino_GFX` — affichage ILI9341V
+- `arduino-libraries/Arduino_GFX` — ILI9341V display driver
 - `bblanchon/ArduinoJson` — JSON parsing
-- `links2004/WebSockets` — WebSocketsServer (relay Nostr)
-- `mbedTLS` — SHA256, crypto (fourni par ESP-IDF)
-- `micro-ecc` — secp256k1 ECDH + public key derivation
+- `links2004/WebSockets` — WebSocketsServer (Nostr relay)
+- `mbedTLS` — SHA256, HMAC, crypto (via ESP-IDF)
+- `micro-ecc` — secp256k1 ECDH + ECDSA + public key derivation
 - `ESP32 Arduino framework` — WiFiClientSecure, SPIFFS, I2S, esp_random
 
 ---
 
 ## License
 
-CeCILL License — voir [LICENSE](LICENSE)
+CeCILL License — see [LICENSE](LICENSE)
 
 ---
 
 ## Disclaimer
 
-Projet éducatif et expérimental. Les clés privées Bitcoin/Lightning/Nostr sont stockées dans la flash de l'ESP32. Ne pas utiliser avec des montants importants. Utilisation à vos risques.
+Experimental and educational project. Bitcoin/Lightning/Nostr private keys are stored in ESP32 flash. Do not use with significant amounts. Use at your own risk.
