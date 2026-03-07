@@ -246,13 +246,17 @@ void setup() {
     Serial.begin(115200);
     delay(500);
 
-    // Watchdog 30s - redémarre si loop() est bloquée (API ESP-IDF >= 5.x)
+    // Watchdog 30s (API ESP-IDF >= 5.x)
+    // Arduino framework may already init TWDT — reconfigure in that case
     esp_task_wdt_config_t wdtCfg = {
         .timeout_ms = WDT_TIMEOUT_S * 1000,
         .idle_core_mask = 0,
         .trigger_panic = true
     };
-    esp_task_wdt_init(&wdtCfg);
+    esp_err_t wdtErr = esp_task_wdt_init(&wdtCfg);
+    if (wdtErr == ESP_ERR_INVALID_STATE) {
+        esp_task_wdt_reconfigure(&wdtCfg);
+    }
     esp_task_wdt_add(NULL);
 
     Serial.println("\n\n========================================");
@@ -264,20 +268,24 @@ void setup() {
     pinMode(BUTTON_PIN, INPUT_PULLUP);
 
     // Initialiser l'écran
+    esp_task_wdt_reset();
     Serial.println("Initialisation de l'écran...");
     if (!display.begin()) {
         Serial.println("ERREUR: Échec initialisation écran!");
         while (1) delay(1000);
     }
     Serial.printf("Écran OK - %dx%d\n", SCREEN_WIDTH, SCREEN_HEIGHT);
+    esp_task_wdt_reset();
 
     // Afficher l'écran de bienvenue
     display.showWelcome();
     delay(1000);
+    esp_task_wdt_reset();
 
     // Charger la configuration
     Serial.println("Chargement de la configuration...");
     configManager.begin();
+    esp_task_wdt_reset();
 
     // Vérifier si configuration nécessaire
     if (!configManager.isConfigured()) {
@@ -1347,6 +1355,7 @@ void loop() {
             break;
 
         case STATE_CONNECTING:
+            esp_task_wdt_reset();
             rgbLed.update();  // Anime LED bleue clignotante
 
             if (WiFi.status() == WL_CONNECTED) {
@@ -1366,6 +1375,7 @@ void loop() {
 
                 // Démarrer l'audio I2S avec ES8311 codec EN PREMIER
                 // (initialise Wire/I2C_NUM_0 pour ES8311 et touch)
+                esp_task_wdt_reset();
                 Serial.println("Démarrage Audio Manager (I2S + ES8311)...");
                 if (!audioManager.begin()) {
                     Serial.println("ERREUR: Audio Manager init échoué!");
@@ -1427,7 +1437,9 @@ void loop() {
             break;
 
         case STATE_FETCHING_DATA:
+            esp_task_wdt_reset();
             refreshBitcoinData();
+            esp_task_wdt_reset();
 
             // Phase 1: Initialiser NWC si configure
             if (nwcAPI.isConfigured()) {
