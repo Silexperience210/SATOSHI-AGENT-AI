@@ -85,6 +85,12 @@
 #define TTS_PROVIDER_GOOGLE 1
 
 // ============================================================
+// LLM Providers
+// ============================================================
+#define LLM_PROVIDER_CLAUDE 0
+#define LLM_PROVIDER_KIMI   1
+
+// ============================================================
 // Structure de configuration
 // ============================================================
 struct SatoshiConfig {
@@ -98,9 +104,11 @@ struct SatoshiConfig {
     char nostr_privkey[64];    // Cle privee Nostr (hex 32 bytes = 64 chars)
     char nostr_relay[128];     // URL du relay Nostr wss://...
     char lnm_token[512];       // JWT LN Markets (auto-genere via LNURL-auth)
+    char kimi_key[128];        // Cle API Moonshot AI (Kimi) — format sk-xxx
     float price_alert_high;    // Alerte si BTC > ce seuil (0 = desactive)
     float price_alert_low;     // Alerte si BTC < ce seuil (0 = desactive)
     uint8_t tts_provider;      // 0=Groq, 1=Google
+    uint8_t llm_provider;      // 0=Claude, 1=Kimi
     bool configured;
 };
 

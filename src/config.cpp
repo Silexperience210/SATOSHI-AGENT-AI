@@ -20,9 +20,11 @@ void ConfigManager::begin() {
     String nostrPrivkey = prefs.getString("nostr_privkey", "");
     String nostrRelay   = prefs.getString("nostr_relay", "wss://relay.damus.io");
     String lnmToken     = prefs.getString("lnm_token", "");
+    String kimiKey      = prefs.getString("kimi_key", "");
     float priceHigh = prefs.getFloat("price_hi", 0.0f);
     float priceLow  = prefs.getFloat("price_lo", 0.0f);
     uint8_t ttsProvider = prefs.getUChar("tts_provider", TTS_PROVIDER_GROQ);
+    uint8_t llmProvider = prefs.getUChar("llm_provider", LLM_PROVIDER_CLAUDE);
 
     strncpy(config.wifi_ssid, ssid.c_str(), 63);
     strncpy(config.wifi_password, pass.c_str(), 63);
@@ -34,9 +36,11 @@ void ConfigManager::begin() {
     strncpy(config.nostr_privkey, nostrPrivkey.c_str(), 63);
     strncpy(config.nostr_relay, nostrRelay.c_str(), 127);
     strncpy(config.lnm_token, lnmToken.c_str(), 511);
+    strncpy(config.kimi_key, kimiKey.c_str(), 127);
     config.price_alert_high = priceHigh;
     config.price_alert_low  = priceLow;
     config.tts_provider = ttsProvider;
+    config.llm_provider = llmProvider;
     config.configured = prefs.getBool("configured", false);
 
     Serial.println("Configuration chargee depuis NVS");
@@ -61,9 +65,11 @@ void ConfigManager::save() {
     prefs.putString("nostr_privkey", config.nostr_privkey);
     prefs.putString("nostr_relay", config.nostr_relay);
     prefs.putString("lnm_token", config.lnm_token);
+    prefs.putString("kimi_key", config.kimi_key);
     prefs.putFloat("price_hi", config.price_alert_high);
     prefs.putFloat("price_lo", config.price_alert_low);
     prefs.putUChar("tts_provider", config.tts_provider);
+    prefs.putUChar("llm_provider", config.llm_provider);
     prefs.putBool("configured", true);
     config.configured = true;
 

@@ -39,14 +39,7 @@ void ClaudeAPI::setFearGreedContext(const String& fg) {
     fearGreedContext = fg;
 }
 
-String ClaudeAPI::buildRequestBody(const char* message, bool streaming) {
-    JsonDocument doc;
-
-    doc["model"] = CLAUDE_MODEL;
-    doc["max_tokens"] = 100;  // Limite basse pour reponses courtes
-    if (streaming) doc["stream"] = true;
-
-    // System prompt pour SATOSHI avec contexte Bitcoin temps reel
+String ClaudeAPI::buildSystemPrompt() {
     String systemPrompt = "Tu es SATOSHI, assistant Bitcoin et mining. "
                          "REGLE ABSOLUE: Reponse en 1-2 phrases, MAX 260 caracteres. "
                          "Sois direct, pas de bavardage. Francais uniquement.\n\n"
@@ -154,9 +147,40 @@ String ClaudeAPI::buildRequestBody(const char* message, bool streaming) {
         systemPrompt += conversationHistory;
     }
 
-    doc["system"] = systemPrompt;
+    return systemPrompt;
+}
+
+String ClaudeAPI::buildRequestBody(const char* message, bool streaming) {
+    JsonDocument doc;
+    doc["model"] = CLAUDE_MODEL;
+    doc["max_tokens"] = 100;
+    if (streaming) doc["stream"] = true;
+
+    doc["system"] = buildSystemPrompt();
 
     JsonArray messages = doc["messages"].to<JsonArray>();
+    JsonObject userMsg = messages.add<JsonObject>();
+    userMsg["role"] = "user";
+    userMsg["content"] = message;
+
+    String output;
+    serializeJson(doc, output);
+    return output;
+}
+
+String ClaudeAPI::buildKimiRequestBody(const char* message, bool streaming) {
+    JsonDocument doc;
+    doc["model"] = KIMI_MODEL;
+    doc["max_tokens"] = 150;
+    if (streaming) doc["stream"] = true;
+
+    JsonArray messages = doc["messages"].to<JsonArray>();
+
+    // Kimi/OpenAI: system comme premier message
+    JsonObject sysMsg = messages.add<JsonObject>();
+    sysMsg["role"] = "system";
+    sysMsg["content"] = buildSystemPrompt();
+
     JsonObject userMsg = messages.add<JsonObject>();
     userMsg["role"] = "user";
     userMsg["content"] = message;
@@ -191,10 +215,148 @@ bool ClaudeAPI::parseResponse(const String& jsonResponse, String& content) {
     return false;
 }
 
+// ============================================================
+// Kimi (Moonshot AI) — API OpenAI-compatible
+// ============================================================
+
+bool ClaudeAPI::sendKimiMessage(const char* userMessage, String& response) {
+    HTTPClient https;
+    https.setTimeout(30000);
+    if (!https.begin(*client, "https://api.moonshot.cn/v1/chat/completions")) {
+        lastError = "Kimi: connexion echouee";
+        return false;
+    }
+    https.addHeader("Content-Type", "application/json");
+    https.addHeader("Authorization", String("Bearer ") + configManager.config.kimi_key);
+    String body = buildKimiRequestBody(userMessage, false);
+    Serial.printf("Kimi: envoi requete (%d bytes)\n", body.length());
+    int code = https.POST(body);
+    Serial.printf("Kimi HTTP: %d\n", code);
+    if (code != 200) {
+        lastError = "Kimi HTTP " + String(code);
+        https.end();
+        return false;
+    }
+    String resp = https.getString();
+    https.end();
+    JsonDocument doc;
+    if (deserializeJson(doc, resp) != DeserializationError::Ok) {
+        lastError = "Kimi: JSON parse error";
+        return false;
+    }
+    response = doc["choices"][0]["message"]["content"].as<String>();
+    return response.length() > 0;
+}
+
+bool ClaudeAPI::sendKimiStreaming(const char* userMessage,
+                                   String& fullResponse,
+                                   SentenceCallback onSentence) {
+    if (!client->connect("api.moonshot.cn", 443, 10000)) {
+        lastError = "Kimi: connexion TCP echouee";
+        return false;
+    }
+    String body = buildKimiRequestBody(userMessage, true);
+    String req = "POST /v1/chat/completions HTTP/1.1\r\n"
+                 "Host: api.moonshot.cn\r\n"
+                 "Content-Type: application/json\r\n"
+                 "Authorization: Bearer ";
+    req += configManager.config.kimi_key;
+    req += "\r\nContent-Length: ";
+    req += String(body.length());
+    req += "\r\nConnection: close\r\n\r\n";
+    req += body;
+    client->print(req);
+    Serial.println("Kimi SSE: requete envoyee");
+
+    // Header HTTP
+    unsigned long t0 = millis();
+    String header = "";
+    while (millis() - t0 < 10000) {
+        while (client->available()) {
+            char c = client->read();
+            header += c;
+            if (header.endsWith("\r\n\r\n")) goto kimi_hdr_done;
+        }
+        delay(5);
+    }
+    client->stop();
+    lastError = "Kimi: timeout header SSE";
+    return false;
+
+kimi_hdr_done:
+    if (header.indexOf("200 OK") < 0) {
+        lastError = "Kimi SSE: HTTP " + header.substring(9, 15);
+        client->stop();
+        return false;
+    }
+    fullResponse = "";
+    String kSentence = "";
+    String sseKimi = "";
+    t0 = millis();
+    while (millis() - t0 < 30000) {
+        while (client->available()) {
+            char c = client->read();
+            sseKimi += c;
+            if (c == '\n') {
+                sseKimi.trim();
+                if (sseKimi.startsWith("data: ")) {
+                    String data = sseKimi.substring(6);
+                    if (data == "[DONE]") goto kimi_done;
+                    // Format OpenAI SSE: "content":"..." dans choices[0].delta
+                    int cIdx = data.indexOf("\"content\":\"");
+                    if (cIdx >= 0) {
+                        cIdx += 11;
+                        int cEnd = data.indexOf("\"", cIdx);
+                        while (cEnd > 0 && data[cEnd - 1] == '\\')
+                            cEnd = data.indexOf("\"", cEnd + 1);
+                        if (cEnd > cIdx) {
+                            String token = data.substring(cIdx, cEnd);
+                            token.replace("\\n", "\n");
+                            token.replace("\\\"", "\"");
+                            token.replace("\\\\", "\\");
+                            fullResponse += token;
+                            kSentence += token;
+                            for (int i = 0; i < (int)kSentence.length(); i++) {
+                                if (strchr(".!?\n", kSentence[i]) != nullptr) {
+                                    String phrase = kSentence.substring(0, i + 1);
+                                    phrase.trim();
+                                    if (phrase.length() >= 5 && onSentence)
+                                        onSentence(phrase);
+                                    kSentence = kSentence.substring(i + 1);
+                                    i = -1;
+                                }
+                            }
+                        }
+                    }
+                    if (data.indexOf("\"finish_reason\":\"stop\"") >= 0) goto kimi_done;
+                }
+                sseKimi = "";
+                t0 = millis();
+            }
+        }
+        delay(2);
+    }
+kimi_done:
+    kSentence.trim();
+    if (kSentence.length() >= 5 && onSentence) onSentence(kSentence);
+    client->stop();
+    Serial.printf("Kimi SSE: termine, %d chars\n", fullResponse.length());
+    return fullResponse.length() > 0;
+}
+
 bool ClaudeAPI::sendMessage(const char* userMessage, String& response) {
     if (!client) {
         lastError = "Client non initialise";
         return false;
+    }
+
+    // Brancher sur Kimi si selectionne
+    if (configManager.config.llm_provider == LLM_PROVIDER_KIMI) {
+        if (strlen(configManager.config.kimi_key) < 10) {
+            lastError = "Kimi: cle API non configuree";
+            return false;
+        }
+        return sendKimiMessage(userMessage, response);
     }
 
     if (strlen(configManager.config.anthropic_key) == 0) {
@@ -260,6 +422,16 @@ bool ClaudeAPI::sendMessageStreaming(const char* userMessage,
                                       String& fullResponse,
                                       SentenceCallback onSentence) {
     if (!client) { lastError = "Client non initialise"; return false; }
+
+    // Brancher sur Kimi si selectionne
+    if (configManager.config.llm_provider == LLM_PROVIDER_KIMI) {
+        if (strlen(configManager.config.kimi_key) < 10) {
+            lastError = "Kimi: cle API non configuree";
+            return false;
+        }
+        return sendKimiStreaming(userMessage, fullResponse, onSentence);
+    }
+
     if (strlen(configManager.config.anthropic_key) == 0) {
         lastError = "Cle API manquante";
         return false;

@@ -131,6 +131,12 @@ void CaptivePortal::handleSave() {
         copyArg(server->arg("nostr_privkey"), configManager.config.nostr_privkey, 64);
     if (server->hasArg("nostr_relay"))
         copyArg(server->arg("nostr_relay"), configManager.config.nostr_relay, 128);
+    if (server->hasArg("kimi_key"))
+        copyArg(server->arg("kimi_key"), configManager.config.kimi_key, 128);
+    if (server->hasArg("llm_provider")) {
+        int prov = server->arg("llm_provider").toInt();
+        configManager.config.llm_provider = (prov == 1) ? LLM_PROVIDER_KIMI : LLM_PROVIDER_CLAUDE;
+    }
 
     configManager.config.configured = true;
     configManager.save();
@@ -280,10 +286,22 @@ String CaptivePortal::getConfigPage() {
             </div>
 
             <div class="card">
-                <h2>Claude AI (Anthropic)</h2>
+                <h2>&#129504; Moteur IA</h2>
                 <div class="form-group">
-                    <label>Cle API Anthropic</label>
+                    <label>Provider LLM</label>
+                    <select name="llm_provider">
+                        <option value="0">Claude (Anthropic)</option>
+                        <option value="1">Kimi K2 (Moonshot AI)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Cle API Anthropic <span class="optional">(si Claude)</span></label>
                     <input type="password" name="anthropic" placeholder="sk-ant-...">
+                </div>
+                <div class="form-group">
+                    <label>Cle API Moonshot AI <span class="optional">(si Kimi)</span></label>
+                    <input type="password" name="kimi_key" placeholder="sk-...">
+                    <small style="color:#aaa;">Compte Moonshot AI — platform.moonshot.cn</small>
                 </div>
             </div>
 

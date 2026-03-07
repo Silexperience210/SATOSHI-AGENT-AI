@@ -10,6 +10,7 @@
 
 #define CLAUDE_API_URL "https://api.anthropic.com/v1/messages"
 #define CLAUDE_MODEL "claude-sonnet-4-20250514"
+#define KIMI_MODEL   "kimi-k2-latest"
 #define MAX_RESPONSE_LENGTH 2048
 
 class ClaudeAPI {
@@ -53,8 +54,12 @@ private:
     String semanticContext;      // Faits durables sur l'utilisateur
     String fearGreedContext;     // Fear & Greed Index
 
+    String buildSystemPrompt();
     String buildRequestBody(const char* message, bool streaming = false);
+    String buildKimiRequestBody(const char* message, bool streaming = false);
     bool parseResponse(const String& jsonResponse, String& content);
+    bool sendKimiMessage(const char* userMessage, String& response);
+    bool sendKimiStreaming(const char* userMessage, String& fullResponse, SentenceCallback onSentence);
 };
 
 extern ClaudeAPI claudeAPI;
