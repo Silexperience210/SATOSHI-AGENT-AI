@@ -6,7 +6,7 @@
 #include "nwc_api.h"
 #include <ArduinoJson.h>
 #include "mbedtls/sha256.h"
-#include "micro-ecc/uECC.h"
+#include "uECC.h"
 #include <esp_random.h>
 
 NostrClient nostrClient;
@@ -14,10 +14,10 @@ NostrClient nostrClient;
 // ── Utilitaires crypto ───────────────────────────────────────────────────────
 
 void NostrClient::bytesToHex(const uint8_t* bytes, int len, char* out) {
-    static const char* HEX = "0123456789abcdef";
+    static const char* HEX_CHARS = "0123456789abcdef";
     for (int i = 0; i < len; i++) {
-        out[i*2]     = HEX[bytes[i] >> 4];
-        out[i*2 + 1] = HEX[bytes[i] & 0x0F];
+        out[i*2]     = HEX_CHARS[bytes[i] >> 4];
+        out[i*2 + 1] = HEX_CHARS[bytes[i] & 0x0F];
     }
     out[len*2] = '\0';
 }
@@ -155,7 +155,7 @@ bool NostrClient::wsConnect(const char* relay) {
     String host, path;
     int port;
     bool tls;
-    if (!parseRelayUrl(relay, host, path, port, tls)) {
+    if (!parseRelayUrl(relay, host, port, path, tls)) {
         _lastError = "URL relay invalide";
         return false;
     }
