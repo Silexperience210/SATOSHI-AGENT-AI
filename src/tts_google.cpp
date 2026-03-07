@@ -54,9 +54,9 @@ bool getGoogleTTSWavBuffer(const char* text, uint8_t** outBuffer, size_t* outSiz
     String escapedText = escapeJsonStringGoogle(text);
 
     // Google Cloud TTS API format
-    // Voix francaises: fr-FR-Wavenet-A (femme), fr-FR-Wavenet-B (homme)
+    // Voix francaises Neural2: fr-FR-Neural2-D (homme, naturel), fr-FR-Neural2-A (femme)
     String payload = "{\"input\":{\"text\":\"" + escapedText + "\"},"
-                     "\"voice\":{\"languageCode\":\"fr-FR\",\"name\":\"fr-FR-Wavenet-D\",\"ssmlGender\":\"MALE\"},"
+                     "\"voice\":{\"languageCode\":\"fr-FR\",\"name\":\"fr-FR-Neural2-D\",\"ssmlGender\":\"MALE\"},"
                      "\"audioConfig\":{\"audioEncoding\":\"LINEAR16\",\"sampleRateHertz\":16000}}";
 
     // URL avec cle API

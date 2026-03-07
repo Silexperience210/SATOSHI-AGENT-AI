@@ -61,8 +61,8 @@ int wifiRetryCount = 0;
 const int MAX_WIFI_RETRIES = 20;
 const unsigned long DATA_REFRESH_INTERVAL = 60000;
 
-// Watchdog
-#define WDT_TIMEOUT_S 30
+// Watchdog — 120s pour couvrir VAD(6s)+Groq(2s)+Claude(30s)+TTS(9s×N phrases)
+#define WDT_TIMEOUT_S 120
 
 // Reconnexion WiFi sans reset config
 bool isFirstConnection = true;
@@ -99,19 +99,31 @@ bool delayWithTouchCheck(unsigned long ms);  // forward decl
 bool askVoiceConfirmation(const String& question);  // forward decl
 bool inMiningMenu = false;
 
-// Fonction TTS avec cache SPIFFS — Groq Orpheus (3600 tokens/jour)
+// Fonction TTS avec cache SPIFFS — Google fr-FR-Neural2-D ou Groq Orpheus
 bool speakText(const char* text, uint8_t** outBuffer, size_t* outSize) {
     // 1. Chercher en cache (évite l'appel API si déjà synthétisé)
     if (ttsCache.get(text, outBuffer, outSize)) {
         return true;
     }
-    // 2. Appel API TTS
-    Serial.println("TTS: Appel Groq Orpheus");
-    resetTTSRateLimitInfo();
-    if (!getTTSWavBuffer(text, outBuffer, outSize)) return false;
-    // 3. Sauvegarder en cache pour la prochaine fois
-    ttsCache.put(text, *outBuffer, *outSize);
-    return true;
+    bool ok = false;
+    // 2. Google TTS en priorité si configuré (vraie voix française)
+    if (configManager.config.tts_provider == TTS_PROVIDER_GOOGLE
+        && strlen(configManager.config.google_tts_key) > 0) {
+        Serial.println("TTS: Appel Google fr-FR-Neural2-D");
+        esp_task_wdt_reset();
+        ok = getGoogleTTSWavBuffer(text, outBuffer, outSize);
+        if (!ok) Serial.println("TTS: Google echec, fallback Groq");
+    }
+    // 3. Fallback (ou provider=Groq) — Orpheus anglais
+    if (!ok) {
+        Serial.println("TTS: Appel Groq Orpheus");
+        resetTTSRateLimitInfo();
+        esp_task_wdt_reset();
+        ok = getTTSWavBuffer(text, outBuffer, outSize);
+    }
+    // 4. Sauvegarder en cache pour la prochaine fois
+    if (ok) ttsCache.put(text, *outBuffer, *outSize);
+    return ok;
 }
 
 // Phase 2a: TTS phrase-par-phrase — latence percue divisee par 3
@@ -139,6 +151,7 @@ bool speakTextSentences(const String& fullText) {
             if (sentence.length() >= 5) {
                 Serial.printf("TTS phrase: %s\n", sentence.c_str());
 
+                esp_task_wdt_reset();  // Reset WDT avant chaque appel TTS (API peut prendre 5-10s)
                 uint8_t* buf = nullptr;
                 size_t sz = 0;
                 if (speakText(sentence.c_str(), &buf, &sz)) {
@@ -153,6 +166,7 @@ bool speakTextSentences(const String& fullText) {
                     audioManager.playAudio(buf, sz);
                     free(buf);
                     buf = nullptr;
+                    esp_task_wdt_reset();  // Reset WDT apres lecture audio
 
                     if (dur > 0 && delayWithTouchCheck(dur + 100)) {
                         interrupted = true;
@@ -178,6 +192,7 @@ bool speakTextSentences(const String& fullText) {
 // Confirmation vocale : joue la question, écoute "oui"/"non"/"annule"
 // Retourne true si l'utilisateur confirme, false sinon
 bool askVoiceConfirmation(const String& question) {
+    esp_task_wdt_reset();  // Reset avant TTS question
     // Jouer la question
     speakTextSentences(question);
     delay(200);
@@ -185,6 +200,7 @@ bool askVoiceConfirmation(const String& question) {
     display.showListening();
     Serial.println("Confirmation: en attente oui/non...");
 
+    esp_task_wdt_reset();  // Reset avant enregistrement (5s VAD)
     // Enregistrement court (5s max, 600ms silence)
     if (!audioManager.startRecordingWithVAD(5000, 600)) {
         Serial.println("Confirmation: erreur micro");
@@ -197,6 +213,7 @@ bool askVoiceConfirmation(const String& question) {
         return false;
     }
 
+    esp_task_wdt_reset();  // Reset avant transcription Whisper
     // Transcrire
     String transcription;
     if (!whisperAPI.transcribe(audioManager.getRecordingBuffer(), audioSize, transcription)) {
