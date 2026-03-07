@@ -100,6 +100,7 @@ struct SatoshiConfig {
     char nwc_string[512];      // Nostr Wallet Connect string (remplace LNbits)
     char nostr_privkey[64];    // Cle privee Nostr (hex 32 bytes = 64 chars)
     char nostr_relay[128];     // URL du relay Nostr wss://...
+    char lnm_token[512];       // JWT LN Markets (auto-genere via LNURL-auth)
     float price_alert_high;    // Alerte si BTC > ce seuil (0 = desactive)
     float price_alert_low;     // Alerte si BTC < ce seuil (0 = desactive)
     uint8_t tts_provider;      // 0=Groq, 1=Google

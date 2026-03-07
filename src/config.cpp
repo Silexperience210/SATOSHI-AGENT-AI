@@ -22,6 +22,7 @@ void ConfigManager::begin() {
     String nwcStr = prefs.getString("nwc_string", "");
     String nostrPrivkey = prefs.getString("nostr_privkey", "");
     String nostrRelay   = prefs.getString("nostr_relay", "wss://relay.damus.io");
+    String lnmToken     = prefs.getString("lnm_token", "");
     float priceHigh = prefs.getFloat("price_hi", 0.0f);
     float priceLow  = prefs.getFloat("price_lo", 0.0f);
     uint8_t ttsProvider = prefs.getUChar("tts_provider", TTS_PROVIDER_GROQ);
@@ -38,6 +39,7 @@ void ConfigManager::begin() {
     strncpy(config.nwc_string, nwcStr.c_str(), 511);
     strncpy(config.nostr_privkey, nostrPrivkey.c_str(), 63);
     strncpy(config.nostr_relay, nostrRelay.c_str(), 127);
+    strncpy(config.lnm_token, lnmToken.c_str(), 511);
     config.price_alert_high = priceHigh;
     config.price_alert_low  = priceLow;
     config.tts_provider = ttsProvider;
@@ -67,6 +69,7 @@ void ConfigManager::save() {
     prefs.putString("nwc_string", config.nwc_string);
     prefs.putString("nostr_privkey", config.nostr_privkey);
     prefs.putString("nostr_relay", config.nostr_relay);
+    prefs.putString("lnm_token", config.lnm_token);
     prefs.putFloat("price_hi", config.price_alert_high);
     prefs.putFloat("price_lo", config.price_alert_low);
     prefs.putUChar("tts_provider", config.tts_provider);

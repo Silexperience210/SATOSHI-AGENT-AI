@@ -32,6 +32,10 @@
 #include "semantic_memory.h"
 #include "nostr_client.h"
 #include "nostr_relay.h"
+// ── Finance décarbonatée ────────────────────────────────────────────────────
+#include "lnurl_auth.h"
+#include "boltz_api.h"
+#include "lnmarkets_api.h"
 
 // États de l'application
 enum AppState {
@@ -876,6 +880,309 @@ bool executeClaudeAction(const String& response) {
             free(ttsBuffer);
         }
         delay(1500);
+        actionExecuted = true;
+    }
+
+    // === ACTION:BOLTZ_SWAP_OUT - Swap Lightning → on-chain ===
+    actionIdx = response.indexOf("ACTION:BOLTZ_SWAP_OUT:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String line = response.substring(actionIdx + 22, lineEnd);
+        line.trim();
+        int col = line.indexOf(':');
+        if (col > 0) {
+            uint32_t sats = line.substring(0, col).toInt();
+            String btcAddr = line.substring(col + 1);
+            btcAddr.trim();
+            Serial.printf("ACTION BOLTZ_SWAP_OUT: %u sats → %s\n", sats, btcAddr.c_str());
+            display.showMessage("BOLTZ SWAP", "Creation swap...");
+            String invoice, swapId, claimPub;
+            uint32_t onchainAmt;
+            if (boltzAPI.createReverseSwap(sats, btcAddr.c_str(), invoice, swapId, onchainAmt, claimPub)) {
+                // Payer l'invoice via NWC
+                display.showMessage("BOLTZ SWAP", ("Invoice: " + invoice.substring(0,20) + "...").c_str());
+                bool paid = false;
+                if (nwcAPI.isConfigured()) {
+                    String preimage;
+                    paid = nwcAPI.payInvoice(invoice.c_str(), preimage);
+                }
+                char msg[120];
+                if (paid) {
+                    snprintf(msg, sizeof(msg), "Swap OK!\n%u sats → %s\nID: %s", onchainAmt, btcAddr.c_str(), swapId.c_str());
+                    display.showMessage("BOLTZ ✓", msg);
+                } else {
+                    snprintf(msg, sizeof(msg), "Invoice a payer:\n%.60s", invoice.c_str());
+                    display.showMessage("BOLTZ PAY", msg);
+                }
+                uint8_t* buf = nullptr; size_t sz = 0;
+                String say = paid ? "Swap Boltz initie, paiement effectue!" : "Invoice Boltz genere, veuillez payer pour finaliser le swap.";
+                if (speakText(say.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+            } else {
+                display.showError(boltzAPI.lastError.c_str());
+                uint8_t* buf = nullptr; size_t sz = 0;
+                String err = "Erreur swap Boltz: " + boltzAPI.lastError;
+                if (speakText(err.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+            }
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:BOLTZ_SWAP_IN - Swap on-chain → Lightning ===
+    actionIdx = response.indexOf("ACTION:BOLTZ_SWAP_IN:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String satsStr = response.substring(actionIdx + 21, lineEnd);
+        satsStr.trim();
+        uint32_t sats = satsStr.toInt();
+        Serial.printf("ACTION BOLTZ_SWAP_IN: %u sats\n", sats);
+        // D'abord on genere une invoice Lightning pour la valeur demandee
+        display.showMessage("BOLTZ SWAP IN", "Generation invoice...");
+        String bolt11 = "";
+        if (nwcAPI.isConfigured()) {
+            nwcAPI.makeInvoice((int64_t)sats, "Boltz swap in", bolt11);
+        }
+        if (!bolt11.isEmpty()) {
+            String swapId, btcAddress;
+            uint32_t expected;
+            if (boltzAPI.createSubmarineSwap(bolt11.c_str(), swapId, btcAddress, expected)) {
+                char msg[140];
+                snprintf(msg, sizeof(msg), "Envoie %u sats on-chain a:\n%s\nSwap ID: %s", expected, btcAddress.c_str(), swapId.c_str());
+                display.showMessage("BOLTZ SWAP IN", msg);
+                uint8_t* buf = nullptr; size_t sz = 0;
+                String say = "Swap Boltz cree. Envoie " + String(expected) + " satoshis on-chain a l'adresse affichee.";
+                if (speakText(say.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+            } else {
+                display.showError(boltzAPI.lastError.c_str());
+            }
+        } else {
+            display.showError("Impossible de creer invoice NWC");
+        }
+        delay(3000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:BOLTZ_STATUS - Statut d'un swap ===
+    actionIdx = response.indexOf("ACTION:BOLTZ_STATUS:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String swapId = response.substring(actionIdx + 20, lineEnd);
+        swapId.trim();
+        String status, details;
+        if (boltzAPI.getSwapStatus(swapId.c_str(), status, details)) {
+            display.showMessage("BOLTZ STATUS", details.c_str());
+            uint8_t* buf = nullptr; size_t sz = 0;
+            if (speakText(details.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(boltzAPI.lastError.c_str());
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_AUTH - Connexion LN Markets ===
+    actionIdx = response.indexOf("ACTION:LNM_AUTH");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION LNM_AUTH");
+        display.showMessage("LN MARKETS", "Authentification...\n(LNURL-auth Nostr)");
+        bool ok = lnMarketsAPI.auth();
+        uint8_t* buf = nullptr; size_t sz = 0;
+        if (ok) {
+            display.showMessage("LN MARKETS ✓", "Connecte!");
+            if (speakText("Connexion LN Markets reussie via ta cle Nostr!", &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(("LNM: " + lnMarketsAPI.lastError).c_str());
+            String err = "Echec connexion LN Markets: " + lnMarketsAPI.lastError;
+            if (speakText(err.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_BALANCE - Solde LN Markets ===
+    actionIdx = response.indexOf("ACTION:LNM_BALANCE");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION LNM_BALANCE");
+        LnmUser user;
+        if (lnMarketsAPI.getUser(user)) {
+            char msg[80];
+            snprintf(msg, sizeof(msg), "Solde: %lld sats\nUser: %s", user.balance, user.username);
+            display.showMessage("LN MARKETS", msg);
+            uint8_t* buf = nullptr; size_t sz = 0;
+            char say[80];
+            snprintf(say, sizeof(say), "Solde LN Markets: %lld satoshis.", user.balance);
+            if (speakText(say, &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_FUTURES_OPEN - Ouvrir une position futures ===
+    actionIdx = response.indexOf("ACTION:LNM_FUTURES_OPEN:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String params = response.substring(actionIdx + 24, lineEnd);
+        params.trim();
+        // Format: buy/sell:quantity:leverage
+        int c1 = params.indexOf(':'), c2 = params.lastIndexOf(':');
+        if (c1 > 0 && c2 > c1) {
+            String side = params.substring(0, c1);
+            float qty = params.substring(c1 + 1, c2).toFloat();
+            float lev = params.substring(c2 + 1).toFloat();
+            // Normalise side: buy=b, sell=s
+            String sideCode = (side == "buy" || side == "long") ? "b" : "s";
+            String sideLabel = (sideCode == "b") ? "LONG" : "SHORT";
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s $%.0f x%.0f...", sideLabel.c_str(), qty, lev);
+            display.showMessage("LN MARKETS", msg);
+            String tradeId; float entryPrice;
+            if (lnMarketsAPI.openFutures(sideCode.c_str(), qty, lev, tradeId, entryPrice)) {
+                snprintf(msg, sizeof(msg), "%s $%.0f @$%.0f\nlev:%.0fx\nID:%s", sideLabel.c_str(), qty, entryPrice, lev, tradeId.substring(0,8).c_str());
+                display.showMessage("LN MARKETS ✓", msg);
+                uint8_t* buf = nullptr; size_t sz = 0;
+                char say[120];
+                snprintf(say, sizeof(say), "Position %s ouverte: %s dollars a %.0f au levier %.0f!", sideLabel.c_str(), String(qty).c_str(), entryPrice, lev);
+                if (speakText(say, &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+            } else {
+                display.showError(lnMarketsAPI.lastError.c_str());
+                uint8_t* buf = nullptr; size_t sz = 0;
+                String err = "Erreur ouverture position: " + lnMarketsAPI.lastError;
+                if (speakText(err.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+            }
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_FUTURES_CLOSE - Fermer une position ===
+    actionIdx = response.indexOf("ACTION:LNM_FUTURES_CLOSE:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String tradeId = response.substring(actionIdx + 25, lineEnd);
+        tradeId.trim();
+        display.showMessage("LN MARKETS", ("Fermeture " + tradeId.substring(0,8) + "...").c_str());
+        bool ok = lnMarketsAPI.closeFutures(tradeId.c_str());
+        uint8_t* buf = nullptr; size_t sz = 0;
+        if (ok) {
+            display.showMessage("LN MARKETS ✓", "Position fermee!");
+            if (speakText("Position fermee.", &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_FUTURES_CLOSE_ALL - Fermer toutes les positions ===
+    actionIdx = response.indexOf("ACTION:LNM_FUTURES_CLOSE_ALL");
+    if (actionIdx >= 0) {
+        display.showMessage("LN MARKETS", "Fermeture toutes\npositions...");
+        bool ok = lnMarketsAPI.closeAllFutures();
+        uint8_t* buf = nullptr; size_t sz = 0;
+        if (ok) {
+            display.showMessage("LN MARKETS ✓", "Tout ferme!");
+            if (speakText("Toutes les positions ont ete fermees.", &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_FUTURES_LIST - Lister les positions ===
+    actionIdx = response.indexOf("ACTION:LNM_FUTURES_LIST");
+    if (actionIdx >= 0) {
+        String summary;
+        if (lnMarketsAPI.listFutures(summary)) {
+            display.showMessage("LN MARKETS", summary.c_str());
+            uint8_t* buf = nullptr; size_t sz = 0;
+            if (speakText(summary.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(3000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_TICKER - Prix futures et funding rate ===
+    actionIdx = response.indexOf("ACTION:LNM_TICKER");
+    if (actionIdx >= 0) {
+        float price, funding;
+        if (lnMarketsAPI.getFuturesTicker(price, funding)) {
+            char msg[80];
+            snprintf(msg, sizeof(msg), "BTC Futures: $%.0f\nFunding: %.4f%%/h", price, funding * 100.0f);
+            display.showMessage("LN MARKETS", msg);
+            uint8_t* buf = nullptr; size_t sz = 0;
+            char say[80];
+            snprintf(say, sizeof(say), "Bitcoin futures a %.0f dollars, funding %.4f pourcent par heure.", price, funding * 100.0f);
+            if (speakText(say, &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError("LNM ticker echec");
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_DEPOSIT - Deposer des sats ===
+    actionIdx = response.indexOf("ACTION:LNM_DEPOSIT:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String satsStr = response.substring(actionIdx + 19, lineEnd);
+        satsStr.trim();
+        uint32_t sats = satsStr.toInt();
+        display.showMessage("LN MARKETS", ("Depot " + String(sats) + " sats...").c_str());
+        String invoice;
+        if (lnMarketsAPI.depositSats(sats, invoice)) {
+            // Payer via NWC si configure
+            bool paid = false;
+            if (nwcAPI.isConfigured() && !invoice.isEmpty()) {
+                String preimage;
+                paid = nwcAPI.payInvoice(invoice.c_str(), preimage);
+            }
+            char msg[100];
+            if (paid) {
+                snprintf(msg, sizeof(msg), "Depot %u sats OK!", sats);
+                display.showMessage("LN MARKETS ✓", msg);
+            } else {
+                snprintf(msg, sizeof(msg), "Payer:\n%.50s...", invoice.c_str());
+                display.showMessage("LN MARKETS DEPOT", msg);
+            }
+            uint8_t* buf = nullptr; size_t sz = 0;
+            String say = paid ? ("Depot de " + String(sats) + " satoshis effectue!") : ("Invoice de depot genere. " + String(sats) + " satoshis a payer.");
+            if (speakText(say.c_str(), &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:LNM_WITHDRAW - Retirer des sats ===
+    actionIdx = response.indexOf("ACTION:LNM_WITHDRAW:");
+    if (actionIdx >= 0) {
+        int lineEnd = response.indexOf('\n', actionIdx);
+        if (lineEnd < 0) lineEnd = response.length();
+        String satsStr = response.substring(actionIdx + 20, lineEnd);
+        satsStr.trim();
+        uint32_t sats = satsStr.toInt();
+        display.showMessage("LN MARKETS", ("Retrait " + String(sats) + " sats...").c_str());
+        String lnurlWithdraw;
+        if (lnMarketsAPI.withdrawSats(sats, lnurlWithdraw)) {
+            display.showMessage("LN MARKETS RETRAIT", ("LNURL:\n" + lnurlWithdraw.substring(0, 40)).c_str());
+            uint8_t* buf = nullptr; size_t sz = 0;
+            if (speakText("Retrait LN Markets initie.", &buf, &sz)) { audioManager.playAudio(buf, sz); free(buf); }
+        } else {
+            display.showError(lnMarketsAPI.lastError.c_str());
+        }
+        delay(2000);
         actionExecuted = true;
     }
 
