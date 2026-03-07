@@ -82,10 +82,7 @@ static void copyArg(const String& val, char* dest, size_t maxLen) {
 void CaptivePortal::handleSave() {
     // Validation des champs obligatoires
     String ssid = server->hasArg("ssid") ? server->arg("ssid") : "";
-    String anthropic = server->hasArg("anthropic") ? server->arg("anthropic") : "";
-
     ssid.trim();
-    anthropic.trim();
 
     if (ssid.length() == 0) {
         server->send(400, "text/html",
@@ -94,23 +91,42 @@ void CaptivePortal::handleSave() {
         Serial.println("Portail: SSID manquant");
         return;
     }
-    if (anthropic.length() < 10) {
-        server->send(400, "text/html",
-            "<h2>Erreur: Cle Anthropic invalide (trop courte)</h2>"
-            "<a href='/'>Retour</a>");
-        Serial.println("Portail: cle Anthropic invalide");
-        return;
-    }
-    // Avertissement si la cle ne commence pas par "sk-ant-"
-    if (!anthropic.startsWith("sk-ant-")) {
-        Serial.println("Portail: ATTENTION cle Anthropic format inhabituel");
+
+    // Determiner le provider LLM choisi
+    int llmProv = 0;
+    if (server->hasArg("llm_provider")) llmProv = server->arg("llm_provider").toInt();
+
+    // Valider la cle API selon le provider choisi
+    if (llmProv == LLM_PROVIDER_CLAUDE) {
+        String anthropic = server->hasArg("anthropic") ? server->arg("anthropic") : "";
+        anthropic.trim();
+        if (anthropic.length() < 10) {
+            server->send(400, "text/html",
+                "<h2>Erreur: Cle Anthropic invalide (trop courte)</h2>"
+                "<a href='/'>Retour</a>");
+            Serial.println("Portail: cle Anthropic invalide");
+            return;
+        }
+    } else if (llmProv == LLM_PROVIDER_KIMI) {
+        String kimi = server->hasArg("kimi_key") ? server->arg("kimi_key") : "";
+        kimi.trim();
+        if (kimi.length() < 10) {
+            server->send(400, "text/html",
+                "<h2>Erreur: Cle Kimi (Moonshot) invalide (trop courte)</h2>"
+                "<a href='/'>Retour</a>");
+            Serial.println("Portail: cle Kimi invalide");
+            return;
+        }
     }
 
     // Sauvegarder les champs valides
     copyArg(ssid, configManager.config.wifi_ssid, 64);
     if (server->hasArg("password"))
         copyArg(server->arg("password"), configManager.config.wifi_password, 64);
-    copyArg(anthropic, configManager.config.anthropic_key, 128);
+    if (server->hasArg("anthropic")) {
+        String anthropic = server->arg("anthropic"); anthropic.trim();
+        if (anthropic.length() >= 10) copyArg(anthropic.c_str(), configManager.config.anthropic_key, 128);
+    }
     if (server->hasArg("groq"))
         copyArg(server->arg("groq"), configManager.config.groq_key, 128);
     if (server->hasArg("google_tts"))

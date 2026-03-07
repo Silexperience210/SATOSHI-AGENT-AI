@@ -84,7 +84,9 @@ void ConfigManager::reset() {
 }
 
 bool ConfigManager::isConfigured() {
-    return config.configured &&
-           strlen(config.wifi_ssid) > 0 &&
-           strlen(config.anthropic_key) > 0;
+    if (!config.configured || strlen(config.wifi_ssid) == 0) return false;
+    // Au moins une clé LLM doit être présente selon le provider
+    if (config.llm_provider == LLM_PROVIDER_KIMI)
+        return strlen(config.kimi_key) > 0;
+    return strlen(config.anthropic_key) > 0;
 }
