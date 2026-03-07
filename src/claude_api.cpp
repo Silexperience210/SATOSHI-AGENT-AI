@@ -8,6 +8,9 @@ ClaudeAPI::ClaudeAPI() {
     client = nullptr;
     bitcoinContext = "";
     miningContext = "";
+    semanticContext = "";
+    fearGreedContext = "";
+    conversationHistory = "";
 }
 
 void ClaudeAPI::begin() {
@@ -24,11 +27,24 @@ void ClaudeAPI::updateMiningContext(const String& context) {
     miningContext = context;
 }
 
-String ClaudeAPI::buildRequestBody(const char* message) {
+void ClaudeAPI::setConversationHistory(const String& history) {
+    conversationHistory = history;
+}
+
+void ClaudeAPI::setSemanticContext(const String& facts) {
+    semanticContext = facts;
+}
+
+void ClaudeAPI::setFearGreedContext(const String& fg) {
+    fearGreedContext = fg;
+}
+
+String ClaudeAPI::buildRequestBody(const char* message, bool streaming) {
     JsonDocument doc;
 
     doc["model"] = CLAUDE_MODEL;
     doc["max_tokens"] = 100;  // Limite basse pour reponses courtes
+    if (streaming) doc["stream"] = true;
 
     // System prompt pour SATOSHI avec contexte Bitcoin temps reel
     String systemPrompt = "Tu es SATOSHI, assistant Bitcoin et mining. "
@@ -51,6 +67,24 @@ String ClaudeAPI::buildRequestBody(const char* message) {
                          "4. MINING: Pour questions sur la mine/mineurs Bitaxe:\n"
                          "   ACTION:MINING_STATUS\n"
                          "   Puis utilise les donnees mining ci-dessous pour repondre.\n\n"
+                         "5. NOSTR POST: Pour poster une note sur Nostr:\n"
+                         "   ACTION:NOSTR_POST:<message>\n"
+                         "   Exemple: 'poste sur Nostr: Bitcoin pumpe!' ->\n"
+                         "   ACTION:NOSTR_POST:Bitcoin pumpe!\n"
+                         "   Note publiee sur Nostr!\n\n"
+                         "6. NOSTR READ: Pour lire les mentions Nostr:\n"
+                         "   ACTION:NOSTR_READ\n"
+                         "   Voici tes dernieres mentions!\n\n"
+                         "7. NOSTR ZAP: Pour zapper un utilisateur:\n"
+                         "   ACTION:NOSTR_ZAP:<npub>:<sats>\n"
+                         "   Exemple: 'zappe 21 sats a npub1abc...' ->\n"
+                         "   ACTION:NOSTR_ZAP:npub1abc...:21\n\n"
+                         "8. RELAY START: Pour activer le relay Nostr embarque:\n"
+                         "   ACTION:RELAY_START\n"
+                         "   Relay Nostr actif!\n\n"
+                         "9. RELAY STOP: Pour desactiver le relay:\n"
+                         "   ACTION:RELAY_STOP\n"
+                         "   Relay arrete.\n\n"
                          "Mets TOUJOURS la ligne ACTION en PREMIERE ligne, puis ton message.\n"
                          "L'adresse peut etre Lightning Address (user@domain.com) ou BOLT11 (lnbc...).\n\n";
 
@@ -69,6 +103,21 @@ String ClaudeAPI::buildRequestBody(const char* message) {
     }
 
     systemPrompt += "\nUtilise ces donnees pour repondre aux questions.";
+
+    // Injecter le Fear & Greed Index
+    if (fearGreedContext.length() > 0) {
+        systemPrompt += "\n" + fearGreedContext + "\n";
+    }
+
+    // Injecter la memoire semantique (faits durables)
+    if (semanticContext.length() > 0) {
+        systemPrompt += semanticContext;
+    }
+
+    // Injecter l'historique conversationnel si disponible
+    if (conversationHistory.length() > 0) {
+        systemPrompt += conversationHistory;
+    }
 
     doc["system"] = systemPrompt;
 
@@ -165,4 +214,150 @@ bool ClaudeAPI::sendMessage(const char* userMessage, String& response) {
     https.end();
 
     return parseResponse(responseBody, response);
+}
+
+// ============================================================
+// SSE Streaming : lit les chunks SSE, appelle onSentence()
+// dès qu'une phrase complète est détectée.
+// Résultat : latence première syllabe < 1s (vs 2-3s non-streaming)
+// ============================================================
+bool ClaudeAPI::sendMessageStreaming(const char* userMessage,
+                                      String& fullResponse,
+                                      SentenceCallback onSentence) {
+    if (!client) { lastError = "Client non initialise"; return false; }
+    if (strlen(configManager.config.anthropic_key) == 0) {
+        lastError = "Cle API manquante";
+        return false;
+    }
+
+    // Connexion TCP directe (pas HTTPClient qui bufferise tout)
+    if (!client->connect("api.anthropic.com", 443, 10000)) {
+        lastError = "Connexion TCP Claude echouee";
+        return false;
+    }
+
+    // Construire le body (stream:true)
+    String body = buildRequestBody(userMessage, true);
+
+    // Requête HTTP/1.1 raw
+    String req = "POST /v1/messages HTTP/1.1\r\n";
+    req += "Host: api.anthropic.com\r\n";
+    req += "Content-Type: application/json\r\n";
+    req += "x-api-key: ";
+    req += configManager.config.anthropic_key;
+    req += "\r\n";
+    req += "anthropic-version: 2023-06-01\r\n";
+    req += "Content-Length: ";
+    req += String(body.length());
+    req += "\r\n";
+    req += "Connection: close\r\n\r\n";
+    req += body;
+
+    client->print(req);
+    Serial.println("Claude SSE: requête envoyée");
+
+    // Lire le header HTTP (attendre \r\n\r\n)
+    unsigned long t0 = millis();
+    String header = "";
+    while (millis() - t0 < 10000) {
+        while (client->available()) {
+            char c = client->read();
+            header += c;
+            if (header.endsWith("\r\n\r\n")) goto header_done;
+        }
+        delay(5);
+    }
+    client->stop();
+    lastError = "Timeout header SSE";
+    return false;
+
+header_done:
+    // Vérifier code HTTP
+    if (header.indexOf("200 OK") < 0) {
+        lastError = "SSE: HTTP " + header.substring(9, 15);
+        client->stop();
+        return false;
+    }
+
+    // Lire les lignes SSE et accumuler les tokens
+    // Format SSE Anthropic: "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"...\"}}"
+    fullResponse = "";
+    String sentence = "";
+    const char* SEPS = ".!?\n";
+
+    t0 = millis();
+    String sseBuffer = "";
+
+    while (millis() - t0 < 30000) {
+        while (client->available()) {
+            char c = client->read();
+            sseBuffer += c;
+
+            // Traiter ligne complète
+            if (c == '\n') {
+                sseBuffer.trim();
+
+                if (sseBuffer.startsWith("data: ")) {
+                    String data = sseBuffer.substring(6);
+
+                    if (data == "[DONE]") goto stream_done;
+
+                    // Parser le delta de texte
+                    int tIdx = data.indexOf("\"text\":\"");
+                    if (tIdx >= 0) {
+                        tIdx += 8;
+                        int tEnd = data.indexOf("\"", tIdx);
+                        // Gérer les escapes JSON simples
+                        while (tEnd > 0 && data[tEnd-1] == '\\') {
+                            tEnd = data.indexOf("\"", tEnd + 1);
+                        }
+                        if (tEnd > tIdx) {
+                            String token = data.substring(tIdx, tEnd);
+                            // Dé-échapper les séquences JSON courantes
+                            token.replace("\\n", "\n");
+                            token.replace("\\\"", "\"");
+                            token.replace("\\\\", "\\");
+
+                            fullResponse += token;
+                            sentence += token;
+
+                            // Détecter fin de phrase → TTS immédiat
+                            for (int i = 0; i < (int)sentence.length(); i++) {
+                                char sc = sentence[i];
+                                if (strchr(SEPS, sc) != nullptr) {
+                                    String phrase = sentence.substring(0, i + 1);
+                                    phrase.trim();
+                                    if (phrase.length() >= 5 && onSentence != nullptr) {
+                                        onSentence(phrase);
+                                    }
+                                    sentence = sentence.substring(i + 1);
+                                    i = -1;  // Recommencer la recherche
+                                }
+                            }
+                        }
+                    }
+
+                    // Détecter fin de stream
+                    if (data.indexOf("\"message_stop\"") >= 0 ||
+                        data.indexOf("\"stop_reason\"") >= 0) {
+                        goto stream_done;
+                    }
+                }
+                sseBuffer = "";
+                t0 = millis();  // Reset timeout
+            }
+        }
+        delay(2);
+    }
+
+stream_done:
+    // Envoyer le reste de la dernière phrase si elle n'a pas de séparateur
+    sentence.trim();
+    if (sentence.length() >= 5 && onSentence != nullptr) {
+        onSentence(sentence);
+    }
+
+    client->stop();
+    Serial.printf("Claude SSE: terminé, %d chars\n", fullResponse.length());
+    return fullResponse.length() > 0;
 }

@@ -97,6 +97,11 @@ struct SatoshiConfig {
     char lnbits_invoice_key[128];
     char lnbits_admin_key[128];
     char braiins_token[128];   // Token API Braiins Pool
+    char nwc_string[512];      // Nostr Wallet Connect string (remplace LNbits)
+    char nostr_privkey[64];    // Cle privee Nostr (hex 32 bytes = 64 chars)
+    char nostr_relay[128];     // URL du relay Nostr wss://...
+    float price_alert_high;    // Alerte si BTC > ce seuil (0 = desactive)
+    float price_alert_low;     // Alerte si BTC < ce seuil (0 = desactive)
     uint8_t tts_provider;      // 0=Groq, 1=Google
     bool configured;
 };

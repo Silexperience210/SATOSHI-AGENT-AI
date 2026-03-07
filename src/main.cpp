@@ -22,6 +22,16 @@
 #include "mining_manager.h"
 #include "guy_fawkes.h"
 #include "braiins_api.h"
+#include "nwc_api.h"
+#include "conversation_memory.h"
+#include "alert_manager.h"
+#include "tts_cache.h"
+// ── Features Next Level ────────────────────────────────────────────────────
+#include "fear_greed.h"
+#include "price_history.h"
+#include "semantic_memory.h"
+#include "nostr_client.h"
+#include "nostr_relay.h"
 
 // États de l'application
 enum AppState {
@@ -65,6 +75,16 @@ bool buttonPressed = false;
 bool useWakeWord = true;   // Activer wake word "SATOSHI"
 String serialBuffer = "";  // Buffer pour commandes serie
 
+// ── Display mode (Feature 3) ───────────────────────────────────────────────
+enum DisplayMode { DISPLAY_READY, DISPLAY_DASH, DISPLAY_FACE };
+DisplayMode displayMode = DISPLAY_READY;
+unsigned long lastDashRefresh = 0;
+#define DASH_REFRESH_MS 10000
+
+// ── Fear & Greed refresh ───────────────────────────────────────────────────
+unsigned long lastFearGreedFetch = 0;
+#define FEAR_GREED_INTERVAL_MS 3600000UL  // 1h
+
 void connectToWiFi();
 void processSerialCommand();
 void processVoiceCommand();
@@ -72,13 +92,134 @@ void askClaude(const String& question);
 void refreshBitcoinData();
 String buildBitcoinContext();
 void handleMiningMenu();
+bool delayWithTouchCheck(unsigned long ms);  // forward decl
+bool askVoiceConfirmation(const String& question);  // forward decl
 bool inMiningMenu = false;
 
-// Fonction TTS - Groq Orpheus (3600 tokens/jour)
+// Fonction TTS avec cache SPIFFS — Groq Orpheus (3600 tokens/jour)
 bool speakText(const char* text, uint8_t** outBuffer, size_t* outSize) {
-    Serial.println("TTS: Utilisation Groq Orpheus");
-    resetTTSRateLimitInfo();  // Reset avant chaque appel
-    return getTTSWavBuffer(text, outBuffer, outSize);
+    // 1. Chercher en cache (évite l'appel API si déjà synthétisé)
+    if (ttsCache.get(text, outBuffer, outSize)) {
+        return true;
+    }
+    // 2. Appel API TTS
+    Serial.println("TTS: Appel Groq Orpheus");
+    resetTTSRateLimitInfo();
+    if (!getTTSWavBuffer(text, outBuffer, outSize)) return false;
+    // 3. Sauvegarder en cache pour la prochaine fois
+    ttsCache.put(text, *outBuffer, *outSize);
+    return true;
+}
+
+// Phase 2a: TTS phrase-par-phrase — latence percue divisee par 3
+// Retourne true si interrompu par touch
+bool speakTextSentences(const String& fullText) {
+    if (fullText.length() == 0) return false;
+
+    // Separateurs de phrases
+    const char* SEPS = ".!?\n";
+
+    String sentence = "";
+    int len = fullText.length();
+    bool interrupted = false;
+
+    for (int i = 0; i <= len; i++) {
+        char c = (i < len) ? fullText[i] : '\0';
+
+        bool isSep = (c == '\0' || strchr(SEPS, c) != nullptr);
+
+        if (isSep) {
+            if (c != '\0') sentence += c;  // inclure le separateur
+
+            sentence.trim();
+            // Ignorer les phrases trop courtes (bruit, ponctuation seule)
+            if (sentence.length() >= 5) {
+                Serial.printf("TTS phrase: %s\n", sentence.c_str());
+
+                uint8_t* buf = nullptr;
+                size_t sz = 0;
+                if (speakText(sentence.c_str(), &buf, &sz)) {
+                    // Lire sample rate AVANT de liberer le buffer
+                    unsigned long dur = 0;
+                    if (sz > 44) {
+                        uint32_t sr = (uint32_t)buf[24] | ((uint32_t)buf[25]<<8) |
+                                      ((uint32_t)buf[26]<<16) | ((uint32_t)buf[27]<<24);
+                        if (sr == 0) sr = 24000;
+                        dur = ((sz - 44) * 1000UL) / (sr * 2);
+                    }
+                    audioManager.playAudio(buf, sz);
+                    free(buf);
+                    buf = nullptr;
+
+                    if (dur > 0 && delayWithTouchCheck(dur + 100)) {
+                        interrupted = true;
+                        break;
+                    }
+                }
+            }
+
+            sentence = "";
+
+            if (touch.touched()) {
+                interrupted = true;
+                break;
+            }
+        } else {
+            sentence += c;
+        }
+    }
+
+    return interrupted;
+}
+
+// Confirmation vocale : joue la question, écoute "oui"/"non"/"annule"
+// Retourne true si l'utilisateur confirme, false sinon
+bool askVoiceConfirmation(const String& question) {
+    // Jouer la question
+    speakTextSentences(question);
+    delay(200);
+
+    display.showListening();
+    Serial.println("Confirmation: en attente oui/non...");
+
+    // Enregistrement court (5s max, 600ms silence)
+    if (!audioManager.startRecordingWithVAD(5000, 600)) {
+        Serial.println("Confirmation: erreur micro");
+        return false;
+    }
+
+    size_t audioSize = audioManager.getRecordingSize();
+    if (audioSize < 1000) {
+        Serial.println("Confirmation: silence → annulé");
+        return false;
+    }
+
+    // Transcrire
+    String transcription;
+    if (!whisperAPI.transcribe(audioManager.getRecordingBuffer(), audioSize, transcription)) {
+        Serial.println("Confirmation: transcription échouée → annulé");
+        return false;
+    }
+
+    Serial.println("Confirmation reçue: " + transcription);
+    transcription.toLowerCase();
+    transcription.trim();
+
+    // Mots affirmatifs
+    bool confirmed = transcription.indexOf("oui") >= 0 ||
+                     transcription.indexOf("yes") >= 0 ||
+                     transcription.indexOf("ok") >= 0 ||
+                     transcription.indexOf("confirme") >= 0 ||
+                     transcription.indexOf("d'accord") >= 0;
+
+    if (confirmed) {
+        Serial.println("Confirmation: OUI");
+    } else {
+        Serial.println("Confirmation: NON / annulé");
+        display.showMessage("ANNULÉ", "Paiement annulé");
+        delay(1500);
+    }
+    return confirmed;
 }
 
 // Délai interruptible par touch - retourne true si interrompu
@@ -102,8 +243,13 @@ void setup() {
     Serial.begin(115200);
     delay(500);
 
-    // Watchdog 30s - redémarre si loop() est bloquée
-    esp_task_wdt_init(WDT_TIMEOUT_S, true);
+    // Watchdog 30s - redémarre si loop() est bloquée (API ESP-IDF >= 5.x)
+    esp_task_wdt_config_t wdtCfg = {
+        .timeout_ms = WDT_TIMEOUT_S * 1000,
+        .idle_core_mask = 0,
+        .trigger_panic = true
+    };
+    esp_task_wdt_init(&wdtCfg);
     esp_task_wdt_add(NULL);
 
     Serial.println("\n\n========================================");
@@ -168,13 +314,73 @@ void refreshBitcoinData() {
     bitcoinAPI.fetchMempoolInfo();
     bitcoinAPI.fetchHashRate();
     bitcoinAPI.fetchLightningStats();
-    lnbitsAPI.fetchBalance();
+
+    // NWC: rafraichir le solde si configure (sinon fallback LNbits)
+    if (nwcAPI.isConfigured()) {
+        NWCBalance bal;
+        nwcAPI.getBalance(bal);
+    } else {
+        lnbitsAPI.fetchBalance();
+    }
 
     String context = buildBitcoinContext();
     claudeAPI.updateBitcoinContext(context);
 
+    // Feature 3: pousser le prix dans l'historique sparkline
+    BitcoinPrice pr = bitcoinAPI.getPrice();
+    if (pr.valid && pr.usd > 0) {
+        priceHistory.push(pr.usd);
+        priceHistory.save();
+    }
+
+    // Feature 6a: Fear & Greed (max 1 fois par heure)
+    unsigned long now = millis();
+    if (now - lastFearGreedFetch > FEAR_GREED_INTERVAL_MS || lastFearGreedFetch == 0) {
+        fearGreedAPI.fetch();
+        lastFearGreedFetch = now;
+        // Injecter dans Claude
+        String fgCtx = fearGreedAPI.formatForContext();
+        if (fgCtx.length() > 0) claudeAPI.setFearGreedContext(fgCtx);
+    }
+
     lastDataRefresh = millis();
     Serial.println("--- Données mises à jour ---\n");
+}
+
+// Helper: afficher le dashboard avec toutes les donnees courantes
+static void showDashboardNow() {
+    BitcoinPrice price = bitcoinAPI.getPrice();
+    BitcoinFees  fees  = bitcoinAPI.getFees();
+    HashRateInfo hr    = bitcoinAPI.getHashRateInfo();
+
+    // Variation prix sur 1h (premier point du sparkline vs dernier)
+    float pricePct = 0.0f;
+    if (priceHistory.size() >= 2) {
+        float first = priceHistory.get(0);
+        float last  = priceHistory.get(priceHistory.size() - 1);
+        if (first > 0) pricePct = (last - first) / first * 100.0f;
+    }
+
+    // Copier sparkline dans buffer local
+    float spBuf[60];
+    int spN = priceHistory.size();
+    for (int i = 0; i < spN && i < 60; i++) spBuf[i] = priceHistory.get(i);
+
+    double hashEH = hr.valid ? hr.currentHashrate / 1e18 : 0.0;
+
+    display.showDashboard(
+        price.valid ? price.usd : 0.0f,
+        pricePct,
+        bitcoinAPI.getBlockHeight(),
+        fees.valid ? fees.economyFee  : 0,
+        fees.valid ? fees.hourFee     : 0,
+        fees.valid ? fees.fastestFee  : 0,
+        bitcoinAPI.getLastBlockDetectedAt(),
+        hashEH,
+        fearGreedAPI.getValue(),
+        fearGreedAPI.getClassification().c_str(),
+        spBuf, spN
+    );
 }
 
 String buildBitcoinContext() {
@@ -225,12 +431,18 @@ String buildBitcoinContext() {
         context += buf;
     }
 
-    // Ajouter solde LNbits si configuré
-    WalletBalance lnBalance = lnbitsAPI.getBalance();
-    if (lnBalance.valid) {
+    // Solde wallet: NWC (prioritaire) ou LNbits (legacy)
+    if (nwcAPI.isConfigured() && nwcAPI.cachedBalance.valid) {
         char buf[128];
-        snprintf(buf, sizeof(buf), "- Wallet LNbits: %s\n", lnbitsAPI.formatBalance().c_str());
+        snprintf(buf, sizeof(buf), "- Wallet NWC: %s\n", nwcAPI.formatBalance().c_str());
         context += buf;
+    } else {
+        WalletBalance lnBalance = lnbitsAPI.getBalance();
+        if (lnBalance.valid) {
+            char buf[128];
+            snprintf(buf, sizeof(buf), "- Wallet LNbits: %s\n", lnbitsAPI.formatBalance().c_str());
+            context += buf;
+        }
     }
 
     return context;
@@ -347,21 +559,46 @@ bool executeClaudeAction(const String& response) {
             Serial.printf("ACTION PAIEMENT: %s -> %lld sats\n", address.c_str(), amount);
 
             if (amount > 0 && amount <= 100000 && address.length() >= 5) {
-                // Afficher confirmation
+                // Confirmation vocale obligatoire avant paiement
+                char confirmMsg[120];
+                snprintf(confirmMsg, sizeof(confirmMsg),
+                         "Confirmes-tu l'envoi de %lld sats a %s ? Dis oui pour confirmer.",
+                         amount, address.c_str());
+                bool confirmed = askVoiceConfirmation(String(confirmMsg));
+                if (confirmed) {
+
+                // Afficher confirmation visuelle
                 char msg[100];
                 snprintf(msg, sizeof(msg), "Envoi %lld sats\na %s", amount, address.c_str());
                 display.showMessage("PAIEMENT", msg);
-                delay(1000);
+                delay(500);
 
-                // Exécuter le paiement
+                // Exécuter le paiement via NWC (ou LNbits si NWC non configure)
                 bool success = false;
-                if (address.startsWith("lnbc") || address.startsWith("LNBC")) {
-                    success = lnbitsAPI.payInvoice(address.c_str());
-                } else if (address.indexOf('@') > 0) {
-                    success = lnbitsAPI.payLnAddress(address.c_str(), amount);
+                String payError = "";
+                if (nwcAPI.isConfigured()) {
+                    if (address.startsWith("lnbc") || address.startsWith("LNBC")) {
+                        String preimage;
+                        success = nwcAPI.payInvoice(address.c_str(), preimage);
+                        if (!success) payError = nwcAPI.getLastError();
+                    } else if (address.indexOf('@') > 0) {
+                        success = nwcAPI.payLnAddress(address.c_str(), amount);
+                        if (!success) payError = nwcAPI.getLastError();
+                    } else {
+                        display.showError("Format adresse?");
+                        delay(2000);
+                    }
                 } else {
-                    display.showError("Format adresse?");
-                    delay(2000);
+                    if (address.startsWith("lnbc") || address.startsWith("LNBC")) {
+                        success = lnbitsAPI.payInvoice(address.c_str());
+                        if (!success) payError = lnbitsAPI.getLastError();
+                    } else if (address.indexOf('@') > 0) {
+                        success = lnbitsAPI.payLnAddress(address.c_str(), amount);
+                        if (!success) payError = lnbitsAPI.getLastError();
+                    } else {
+                        display.showError("Format adresse?");
+                        delay(2000);
+                    }
                 }
 
                 if (success) {
@@ -369,10 +606,12 @@ bool executeClaudeAction(const String& response) {
                     display.showMessage("PAYÉ!", "Paiement envoyé");
                     delay(2000);
                     actionExecuted = true;
-                } else if (lnbitsAPI.getLastError().length() > 0) {
-                    display.showError(lnbitsAPI.getLastError().c_str());
+                } else if (payError.length() > 0) {
+                    display.showError(payError.c_str());
                     delay(3000);
                 }
+
+                }  // if (confirmed)
             } else {
                 display.showError("Montant invalide");
                 delay(2000);
@@ -397,7 +636,17 @@ bool executeClaudeAction(const String& response) {
         display.showMessage("RECEIVE", "Création invoice...");
 
         String bolt11;
-        if (lnbitsAPI.createInvoice(amount, "SATOSHI Receive", bolt11)) {
+        bool invoiceOk = false;
+        String invoiceError = "";
+        if (nwcAPI.isConfigured()) {
+            invoiceOk = nwcAPI.makeInvoice(amount, "SATOSHI Receive", bolt11);
+            if (!invoiceOk) invoiceError = nwcAPI.getLastError();
+        } else {
+            invoiceOk = lnbitsAPI.createInvoice(amount, "SATOSHI Receive", bolt11);
+            if (!invoiceOk) invoiceError = lnbitsAPI.getLastError();
+        }
+
+        if (invoiceOk) {
             Serial.println("Invoice: " + bolt11);
             display.showInvoice(bolt11.c_str(), amount);
 
@@ -422,7 +671,7 @@ bool executeClaudeAction(const String& response) {
             }
             actionExecuted = true;
         } else {
-            display.showError(lnbitsAPI.getLastError().c_str());
+            display.showError(invoiceError.c_str());
             delay(3000);
         }
     }
@@ -434,7 +683,14 @@ bool executeClaudeAction(const String& response) {
 
         display.showMessage("STATS", "Chargement...");
 
-        if (lnbitsAPI.fetchStats()) {
+        // Stats via NWC ou LNbits
+        if (nwcAPI.isConfigured()) {
+            NWCBalance bal;
+            nwcAPI.getBalance(bal);
+            char statsMsg[100];
+            snprintf(statsMsg, sizeof(statsMsg), "Solde NWC:\n%s", nwcAPI.formatBalance().c_str());
+            display.showMessage("WALLET NWC", statsMsg);
+        } else if (lnbitsAPI.fetchStats()) {
             WalletStats stats = lnbitsAPI.getStats();
             char statsMsg[200];
             snprintf(statsMsg, sizeof(statsMsg),
@@ -442,8 +698,12 @@ bool executeClaudeAction(const String& response) {
                      stats.received7d, stats.spent7d, stats.txCount7d,
                      stats.received30d, stats.spent30d, stats.txCount30d);
             display.showMessage("WALLET STATS", statsMsg);
+        } else {
+            display.showError("Pas de wallet configure");
+        }
 
-            // Attendre toucher
+        // Attendre toucher
+        {
             unsigned long startWait = millis();
             while (millis() - startWait < 10000) {
                 if (touch.touched()) {
@@ -452,11 +712,8 @@ bool executeClaudeAction(const String& response) {
                 }
                 delay(100);
             }
-            actionExecuted = true;
-        } else {
-            display.showError(lnbitsAPI.getLastError().c_str());
-            delay(3000);
         }
+        actionExecuted = true;
     }
 
     // === ACTION:MINING_STATUS - Afficher statut mining Bitaxe ===
@@ -509,6 +766,119 @@ bool executeClaudeAction(const String& response) {
         actionExecuted = true;
     }
 
+    // === ACTION:NOSTR_POST - Publier une note Nostr ===
+    actionIdx = response.indexOf("ACTION:NOSTR_POST:");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION NOSTR_POST");
+        int lineEnd = response.indexOf('\n', actionIdx);
+        String noteContent = response.substring(actionIdx + 18,
+                             lineEnd >= 0 ? lineEnd : response.length());
+        noteContent.trim();
+
+        display.showMessage("NOSTR", ("Post: " + noteContent.substring(0, 40)).c_str());
+        bool ok = nostrClient.postNote(noteContent.c_str());
+
+        uint8_t* ttsBuffer = nullptr;
+        size_t ttsSize = 0;
+        const char* msg = ok ? "Note publiee sur Nostr!" : "Erreur publication Nostr.";
+        if (speakText(msg, &ttsBuffer, &ttsSize)) {
+            audioManager.playAudio(ttsBuffer, ttsSize);
+            free(ttsBuffer);
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:NOSTR_READ - Lire les mentions Nostr ===
+    actionIdx = response.indexOf("ACTION:NOSTR_READ");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION NOSTR_READ");
+        display.showMessage("NOSTR", "Lecture mentions...");
+        String mentions;
+        bool ok = nostrClient.readMentions(mentions, 3);
+        if (ok && mentions.length() > 0) {
+            display.showMessage("NOSTR MENTIONS", mentions.c_str());
+            // TTS resume
+            uint8_t* ttsBuffer = nullptr;
+            size_t ttsSize = 0;
+            String ttsMsg = "Tu as " + String(mentions.length() > 0 ? "des" : "aucune") + " mentions recentes.";
+            if (speakText(ttsMsg.c_str(), &ttsBuffer, &ttsSize)) {
+                audioManager.playAudio(ttsBuffer, ttsSize);
+                free(ttsBuffer);
+            }
+        } else {
+            display.showMessage("NOSTR", "Aucune mention.");
+        }
+        delay(3000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:NOSTR_ZAP - Zapper un profil ===
+    actionIdx = response.indexOf("ACTION:NOSTR_ZAP:");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION NOSTR_ZAP");
+        int lineEnd = response.indexOf('\n', actionIdx);
+        String zapArgs = response.substring(actionIdx + 17,
+                          lineEnd >= 0 ? lineEnd : response.length());
+        zapArgs.trim();
+        int colonPos = zapArgs.lastIndexOf(':');
+        if (colonPos > 0) {
+            String npub = zapArgs.substring(0, colonPos);
+            int64_t sats = zapArgs.substring(colonPos + 1).toInt();
+            display.showMessage("NOSTR ZAP", ("Zap " + String(sats) + " sats...").c_str());
+            bool ok = nostrClient.zapProfile(npub.c_str(), sats);
+            uint8_t* ttsBuffer = nullptr;
+            size_t ttsSize = 0;
+            const char* msg = ok ? "Zap envoye!" : "Zap non disponible.";
+            if (speakText(msg, &ttsBuffer, &ttsSize)) {
+                audioManager.playAudio(ttsBuffer, ttsSize);
+                free(ttsBuffer);
+            }
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:RELAY_START - Activer le relay Nostr ===
+    actionIdx = response.indexOf("ACTION:RELAY_START");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION RELAY_START");
+        String localIp = WiFi.localIP().toString();
+        if (nostrRelay.start(localIp)) {
+            rgbLed.setStatus(LED_RELAY);
+            String addr = nostrRelay.getAddress();
+            display.showMessage("RELAY NOSTR", addr.c_str());
+            uint8_t* ttsBuffer = nullptr;
+            size_t ttsSize = 0;
+            String msg = "Relay Nostr actif sur " + addr;
+            if (speakText(msg.c_str(), &ttsBuffer, &ttsSize)) {
+                audioManager.playAudio(ttsBuffer, ttsSize);
+                free(ttsBuffer);
+            }
+        } else {
+            display.showMessage("RELAY", "Erreur demarrage");
+        }
+        delay(2000);
+        actionExecuted = true;
+    }
+
+    // === ACTION:RELAY_STOP - Desactiver le relay Nostr ===
+    actionIdx = response.indexOf("ACTION:RELAY_STOP");
+    if (actionIdx >= 0) {
+        Serial.println("ACTION RELAY_STOP");
+        nostrRelay.stop();
+        rgbLed.setStatus(LED_IDLE);
+        display.showMessage("RELAY", "Relay arrete.");
+        uint8_t* ttsBuffer = nullptr;
+        size_t ttsSize = 0;
+        if (speakText("Relay Nostr desactive.", &ttsBuffer, &ttsSize)) {
+            audioManager.playAudio(ttsBuffer, ttsSize);
+            free(ttsBuffer);
+        }
+        delay(1500);
+        actionExecuted = true;
+    }
+
     return actionExecuted;
 }
 
@@ -516,6 +886,15 @@ void askClaude(const String& question) {
     lastUserMessage = question;
     currentState = STATE_PROCESSING;
     dialogueInterrupted = false;
+
+    // Feature 1: LED orange fort pendant tout le dialogue
+    rgbLed.setStatus(LED_DIALOGUE);
+
+    // Feature 2: Afficher la face ₿ animée
+    display.showFaceAnimated();
+
+    // Feature 6b: Injecter la memoire semantique dans Claude
+    claudeAPI.setSemanticContext(semanticMemory.getFactsForPrompt());
 
     if (millis() - lastDataRefresh > DATA_REFRESH_INTERVAL) {
         refreshBitcoinData();
@@ -529,11 +908,46 @@ void askClaude(const String& question) {
         claudeAPI.updateMiningContext(miningManager.formatMiningStatus());
     }
 
-    display.showThinking();
-    Serial.println("Envoi a Claude...");
+    // Phase 3: Injecter l'historique conversationnel
+    claudeAPI.setConversationHistory(conversationMemory.getHistoryForPrompt());
 
+    display.showThinking();
+    Serial.println("Envoi a Claude (SSE streaming)...");
+
+    // Phase 2b: SSE streaming — TTS phrase par phrase dès réception
+    bool ttsPlayed = false;
     String response;
-    if (claudeAPI.sendMessage(question.c_str(), response)) {
+    bool ok = claudeAPI.sendMessageStreaming(question.c_str(), response,
+        [&ttsPlayed](const String& sentence) {
+            // Ne pas lire les lignes ACTION: à voix haute
+            if (sentence.startsWith("ACTION:")) return;
+            Serial.printf("SSE phrase: %s\n", sentence.c_str());
+            uint8_t* buf = nullptr;
+            size_t sz = 0;
+            if (speakText(sentence.c_str(), &buf, &sz) && buf && sz > 0) {
+                // Feature 2: calcul RMS pour lip-sync (512 premiers samples apres header WAV 44 bytes)
+                if (sz > 44 + 512*2) {
+                    const int16_t* samples = (const int16_t*)(buf + 44);
+                    int32_t sumSq = 0;
+                    for (int i = 0; i < 512; i++) sumSq += ((int32_t)samples[i] * samples[i]) >> 8;
+                    float rmsF = sqrtf((float)sumSq / 512.0f);
+                    uint8_t rms = (uint8_t)min(255.0f, rmsF);
+                    display.updateFaceAmplitude(rms);
+                }
+                audioManager.playAudio(buf, sz);
+                // Fermer la bouche apres lecture
+                display.updateFaceAmplitude(0);
+                free(buf);
+                ttsPlayed = true;
+            }
+        });
+
+    if (!ok) {
+        Serial.println("SSE échoué — fallback non-streaming...");
+        ok = claudeAPI.sendMessage(question.c_str(), response);
+    }
+
+    if (ok) {
         // Vérifier interruption touch
         if (touch.touched()) {
             Serial.println("Touch - retour menu");
@@ -574,50 +988,25 @@ void askClaude(const String& question) {
         Serial.println(displayResponse);
         Serial.println("------------------------\n");
 
+        // Retour LED IDLE apres dialogue
+        rgbLed.setStatus(LED_IDLE);
+
+        // Phase 3: Sauvegarder l'echange en memoire persistante
+        conversationMemory.save(question, displayResponse);
+
+        // Feature 6b: Extraire des faits semantiques (appel Claude Haiku asynchrone)
+        semanticMemory.extractFromExchange(question, displayResponse,
+                                            configManager.config.anthropic_key);
+
         display.showConversation(lastUserMessage.c_str(), lastResponse.c_str());
 
-        // === Lecture audio TTS avec interruption possible ===
-        uint8_t* ttsBuffer = nullptr;
-        size_t ttsSize = 0;
-        unsigned long audioDurationMs = 0;
-
-        if (speakText(lastResponse.c_str(), &ttsBuffer, &ttsSize)) {
-            Serial.printf("Lecture audio TTS (%d bytes)...\n", ttsSize);
-
-            // Calculer la durée de l'audio WAV
-            if (ttsSize > 44) {
-                uint32_t sampleRate = ttsBuffer[24] | (ttsBuffer[25] << 8) |
-                                      (ttsBuffer[26] << 16) | (ttsBuffer[27] << 24);
-                size_t pcmSize = ttsSize - 44;
-                audioDurationMs = (pcmSize * 1000) / (sampleRate * 2);
-            }
-
-            audioManager.playAudio(ttsBuffer, ttsSize);
-            free(ttsBuffer);
-
-            // Attendre avec vérification touch
-            if (audioDurationMs > 0) {
-                if (delayWithTouchCheck(audioDurationMs + 300)) {
-                    // Touch détecté pendant audio - retour menu
-                    currentState = STATE_READY;
-                    display.showSatoshiReady();
-                    return;
-                }
-            }
-        } else {
-            // TTS échoué - vérifier si rate limit
-            if (ttsRateLimitHit) {
-                char rateLimitMsg[100];
-                snprintf(rateLimitMsg, sizeof(rateLimitMsg), "TTS limite!\n%d/%d tokens\nRetry: %s",
-                         ttsRateLimitUsed, ttsRateLimitTotal, ttsRateLimitRetryTime.c_str());
-                Serial.println(rateLimitMsg);
-                display.showError(rateLimitMsg);
-                if (delayWithTouchCheck(2000)) {
-                    currentState = STATE_READY;
-                    display.showSatoshiReady();
-                    return;
-                }
-                display.showConversation(lastUserMessage.c_str(), lastResponse.c_str());
+        // TTS déjà joué en streaming — fallback seulement si SSE a échoué
+        if (!ttsPlayed && lastResponse.length() > 0) {
+            bool touchedDuringTTS = speakTextSentences(lastResponse);
+            if (touchedDuringTTS) {
+                currentState = STATE_READY;
+                display.showSatoshiReady();
+                return;
             }
         }
 
@@ -654,7 +1043,8 @@ void askClaude(const String& question) {
         return;
 
     } else {
-        Serial.println("Erreur: " + claudeAPI.getLastError());
+        rgbLed.setStatus(LED_IDLE);
+        Serial.println("Erreur Claude: " + claudeAPI.getLastError());
         display.showError(claudeAPI.getLastError().c_str());
         delay(3000);
     }
@@ -760,6 +1150,30 @@ void loop() {
         case STATE_FETCHING_DATA:
             refreshBitcoinData();
 
+            // Phase 1: Initialiser NWC si configure
+            if (nwcAPI.isConfigured()) {
+                Serial.println("Initialisation NWC...");
+                nwcAPI.begin();
+            }
+
+            // Phase 3: Initialiser la memoire conversationnelle (SPIFFS)
+            conversationMemory.begin();
+
+            // Fix 5: Initialiser le cache TTS SPIFFS
+            ttsCache.begin();
+
+            // Phase 4: Initialiser les alertes proactives
+            alertManager.begin();
+
+            // Feature 3: historique prix
+            priceHistory.begin();
+
+            // Feature 6b: memoire semantique
+            semanticMemory.begin();
+
+            // Feature 4: client Nostr
+            nostrClient.begin();
+
             currentState = STATE_READY;
             rgbLed.setStatus(LED_IDLE);
             display.showSatoshiReady();
@@ -850,8 +1264,27 @@ void loop() {
                     touch.getPoint(tx, ty);
                     Serial.printf("Touch: x=%d, y=%d\n", tx, ty);
 
+                    // ── Feature 3: Swipe gauche (x<80) → Dashboard ──
+                    if (tx < 80 && ty >= 0 && ty < 240) {
+                        displayMode = DISPLAY_DASH;
+                        showDashboardNow();
+                        lastDashRefresh = millis();
+                        delay(200);
+                    }
+                    // ── Feature 3: Swipe droit (x>240) → Face idle ──
+                    else if (tx > 240 && ty >= 0 && ty < 240) {
+                        displayMode = DISPLAY_FACE;
+                        display.showFaceAnimated();
+                        delay(200);
+                    }
+                    // ── Si en mode dashboard/face: tap central retour ──
+                    else if (displayMode == DISPLAY_DASH || displayMode == DISPLAY_FACE) {
+                        displayMode = DISPLAY_READY;
+                        display.showSatoshiReady();
+                        delay(200);
+                    }
                     // Bouton ÉCRIRE: x=10-155, y=100-145
-                    if (tx >= 10 && tx <= 155 && ty >= 100 && ty <= 145) {
+                    else if (tx >= 10 && tx <= 155 && ty >= 100 && ty <= 145) {
                         Serial.println("Bouton ÉCRIRE appuyé - ouverture clavier");
                         keyboard.clear();
                         keyboard.show();
@@ -876,7 +1309,13 @@ void loop() {
                         display.showMessage("INVOICE", "Création 21 sats...");
 
                         String bolt11;
-                        if (lnbitsAPI.createInvoice(21, "SATOSHI 21 sats", bolt11)) {
+                        bool invOk = false;
+                        if (nwcAPI.isConfigured()) {
+                            invOk = nwcAPI.makeInvoice(21, "SATOSHI 21 sats", bolt11);
+                        } else {
+                            invOk = lnbitsAPI.createInvoice(21, "SATOSHI 21 sats", bolt11);
+                        }
+                        if (invOk) {
                             Serial.println("Invoice créée: " + bolt11);
                             // Afficher le QR code et le BOLT11
                             display.showInvoice(bolt11.c_str(), 21);
@@ -1026,6 +1465,33 @@ void loop() {
                 String context = buildBitcoinContext();
                 claudeAPI.updateBitcoinContext(context);
                 lastDataRefresh = millis();
+            }
+
+            // Feature 5: Relay Nostr loop
+            if (nostrRelay.isRunning()) {
+                nostrRelay.loop();
+            }
+
+            // Feature 3: Dashboard refresh auto (toutes les 10s si en mode dash)
+            if (displayMode == DISPLAY_DASH &&
+                millis() - lastDashRefresh > DASH_REFRESH_MS) {
+                lastDashRefresh = millis();
+                showDashboardNow();
+            }
+
+            // Phase 4: Alertes proactives (prix, blocs, mineurs, paiements NWC)
+            {
+                String alertMsg;
+                if (alertManager.checkAll(alertMsg) && alertMsg.length() > 0) {
+                    Serial.println("ALERTE: " + alertMsg);
+                    display.showMessage("SATOSHI", alertMsg.c_str());
+                    rgbLed.setStatus(LED_ERROR);
+                    // TTS de l'alerte phrase par phrase
+                    speakTextSentences(alertMsg);
+                    rgbLed.setStatus(LED_IDLE);
+                    if (displayMode == DISPLAY_READY) display.showSatoshiReady();
+                    else if (displayMode == DISPLAY_DASH) showDashboardNow();
+                }
             }
             break;
 

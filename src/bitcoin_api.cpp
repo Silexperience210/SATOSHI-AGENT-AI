@@ -7,6 +7,8 @@ BitcoinAPI bitcoinAPI;
 BitcoinAPI::BitcoinAPI() {
     client = nullptr;
     blockHeight = 0;
+    lastBlockDetectedAt = 0;
+    lastKnownBlockHeight = 0;
     currentPrice = {0, 0, 0, 0, 0, 0, 0, 0, false};
     currentFees = {0, 0, 0, 0, 0, false};
     currentBlock = {0, "", 0, 0, 0, 0, 0, false};
@@ -160,7 +162,12 @@ bool BitcoinAPI::fetchBlockHeight() {
     String response = httpGet("/blocks/tip/height");
     if (response.isEmpty()) return false;
 
-    blockHeight = response.toInt();
+    int newHeight = response.toInt();
+    if (newHeight > 0 && newHeight != lastKnownBlockHeight) {
+        lastKnownBlockHeight = newHeight;
+        lastBlockDetectedAt = millis();
+    }
+    blockHeight = newHeight;
     Serial.printf("Hauteur bloc: %d\n", blockHeight);
     return true;
 }

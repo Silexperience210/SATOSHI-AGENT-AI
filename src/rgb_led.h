@@ -13,7 +13,9 @@ enum LedStatus {
     LED_LISTENING,         // Bleu pulsant
     LED_RECORDING,         // Rouge fixe
     LED_THINKING,          // Violet pulsant
-    LED_SPEAKING,          // Orange pulsant avec amplitude
+    LED_DIALOGUE,          // Orange fort (respiration 40-255, ~600ms) pendant dialogue IA
+    LED_SPEAKING,          // Orange pulsant avec amplitude audio
+    LED_RELAY,             // Violet fixe (relay Nostr actif)
     LED_ERROR,             // Rouge clignotant rapide
     LED_SUCCESS            // Vert bref x2
 };

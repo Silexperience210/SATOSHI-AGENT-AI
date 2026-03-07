@@ -16,9 +16,15 @@ public:
     bool touched();
     void getPoint(int16_t &x, int16_t &y);
 
+    // Derniere position touchee (meme apres release)
+    int16_t getLastX() const { return lastX; }
+    int16_t getLastY() const { return lastY; }
+
 private:
     uint8_t readRegister(uint8_t reg);
     TwoWire* wire;
+    int16_t lastX;
+    int16_t lastY;
 };
 
 extern TouchController touch;

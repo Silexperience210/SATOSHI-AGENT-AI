@@ -118,6 +118,8 @@ public:
     int getBlockHeight() { return blockHeight; }
     BlockInfo getBlockInfo() { return currentBlock; }
     String formatBlockInfo();
+    // millis() quand le dernier bloc a ete detecte (pour ETA dashboard)
+    unsigned long getLastBlockDetectedAt() { return lastBlockDetectedAt; }
 
     // === Mempool ===
     bool fetchMempoolInfo();
@@ -175,6 +177,9 @@ private:
 
     // Methode HTTP generique
     String httpGet(const String& endpoint);
+
+    unsigned long lastBlockDetectedAt;
+    int lastKnownBlockHeight;
 };
 
 extern BitcoinAPI bitcoinAPI;

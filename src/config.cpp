@@ -19,6 +19,11 @@ void ConfigManager::begin() {
     String lnInv = prefs.getString("lnbits_inv", "");
     String lnAdm = prefs.getString("lnbits_adm", "");
     String braiins = prefs.getString("braiins", "");
+    String nwcStr = prefs.getString("nwc_string", "");
+    String nostrPrivkey = prefs.getString("nostr_privkey", "");
+    String nostrRelay   = prefs.getString("nostr_relay", "wss://relay.damus.io");
+    float priceHigh = prefs.getFloat("price_hi", 0.0f);
+    float priceLow  = prefs.getFloat("price_lo", 0.0f);
     uint8_t ttsProvider = prefs.getUChar("tts_provider", TTS_PROVIDER_GROQ);
 
     strncpy(config.wifi_ssid, ssid.c_str(), 63);
@@ -30,6 +35,11 @@ void ConfigManager::begin() {
     strncpy(config.lnbits_invoice_key, lnInv.c_str(), 127);
     strncpy(config.lnbits_admin_key, lnAdm.c_str(), 127);
     strncpy(config.braiins_token, braiins.c_str(), 127);
+    strncpy(config.nwc_string, nwcStr.c_str(), 511);
+    strncpy(config.nostr_privkey, nostrPrivkey.c_str(), 63);
+    strncpy(config.nostr_relay, nostrRelay.c_str(), 127);
+    config.price_alert_high = priceHigh;
+    config.price_alert_low  = priceLow;
     config.tts_provider = ttsProvider;
     config.configured = prefs.getBool("configured", false);
 
@@ -40,6 +50,7 @@ void ConfigManager::begin() {
     // Ne jamais afficher les cles API en clair
     Serial.printf("Anthropic key: %s\n", strlen(config.anthropic_key) > 4 ? "[defini]" : "(vide)");
     Serial.printf("Groq key: %s\n", strlen(config.groq_key) > 4 ? "[defini]" : "(vide)");
+    Serial.printf("NWC: %s\n", strlen(config.nwc_string) > 10 ? "[configure]" : "(non configure)");
     Serial.printf("LNbits host: %s\n", config.lnbits_host[0] ? config.lnbits_host : "(vide)");
 }
 
@@ -53,6 +64,11 @@ void ConfigManager::save() {
     prefs.putString("lnbits_inv", config.lnbits_invoice_key);
     prefs.putString("lnbits_adm", config.lnbits_admin_key);
     prefs.putString("braiins", config.braiins_token);
+    prefs.putString("nwc_string", config.nwc_string);
+    prefs.putString("nostr_privkey", config.nostr_privkey);
+    prefs.putString("nostr_relay", config.nostr_relay);
+    prefs.putFloat("price_hi", config.price_alert_high);
+    prefs.putFloat("price_lo", config.price_alert_low);
     prefs.putUChar("tts_provider", config.tts_provider);
     prefs.putBool("configured", true);
     config.configured = true;

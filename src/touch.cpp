@@ -5,6 +5,8 @@ TouchController touch;
 
 TouchController::TouchController() {
     wire = nullptr;
+    lastX = 0;
+    lastY = 0;
 }
 
 bool TouchController::begin() {
@@ -70,5 +72,9 @@ void TouchController::getPoint(int16_t &x, int16_t &y) {
         // L'ecran affiche en 320x240, le touch est en 240x320
         x = raw_y;              // X paysage = Y portrait
         y = 240 - raw_x;        // Y paysage = 240 - X portrait
+
+        // Sauvegarder derniere position
+        lastX = x;
+        lastY = y;
     }
 }

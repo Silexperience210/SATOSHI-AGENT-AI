@@ -80,6 +80,7 @@ void RGBLed::setStatus(LedStatus status) {
         case LED_OFF:            off(); break;
         case LED_RECORDING:      setRed(200); break;
         case LED_WIFI_CONNECTED: setGreen(180); delay(300); off(); break;
+        case LED_RELAY:          setColor(80, 0, 180); break;  // Violet fixe relay
         default: break;
     }
 }
@@ -125,6 +126,17 @@ void RGBLed::update() {
                 phase += 5;
                 uint8_t b = breathe(20, 180, phase);
                 setPurple(b);
+                lastUpdate = now;
+            }
+            break;
+        }
+        case LED_DIALOGUE: {
+            // Respiration orange forte amplitude 40->255, periode ~600ms
+            // 600ms / 12ms = 50 iterations, 255/50 = 5.1 => phase += 5
+            if (now - lastUpdate > 12) {
+                phase += 5;
+                uint8_t b = breathe(40, 255, phase);
+                setOrange(b);
                 lastUpdate = now;
             }
             break;

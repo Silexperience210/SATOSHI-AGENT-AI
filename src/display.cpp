@@ -795,3 +795,300 @@ void Display::showAddMinerKeyboard() {
     gfx->setCursor(10, 55);
     gfx->print("Exemple: 192.168.1.100");
 }
+
+// ============================================================
+// Feature 2 : Face ₿ animée
+// ============================================================
+
+// Variables d'etat internes (static = persistantes entre appels)
+static uint8_t  _faceAmp         = 0;
+static bool     _faceBlink       = false;
+static unsigned long _faceBlinkEnd  = 0;
+static unsigned long _lastFaceBlink = 0;
+static unsigned long _nextBlinkDelay = 5000;
+
+void Display::drawBitcoinEye(int cx, int cy, int r, bool blink) {
+    // Iris orange plein
+    gfx->fillCircle(cx, cy, r, COLOR_ORANGE);
+
+    if (blink) {
+        // Oeil ferme: trait noir horizontal
+        gfx->fillRect(cx - r + 6, cy - 3, 2*r - 12, 6, COLOR_BLACK);
+        return;
+    }
+
+    // ₿ en blanc: deux demi-cercles (bumps) + tige verticale
+    // Bump upper
+    gfx->fillCircle(cx + 7, cy - 11, 12, COLOR_WHITE);
+    // Bump lower
+    gfx->fillCircle(cx + 7, cy + 11, 12, COLOR_WHITE);
+    // Couvrir moitie gauche (cree les D-shapes)
+    gfx->fillRect(cx - r - 1, cy - r - 1, r + 5, 2*(r + 1) + 1, COLOR_ORANGE);
+    // Couvrir la jonction entre les deux bumps
+    gfx->fillRect(cx + 4, cy - 3, 20, 6, COLOR_ORANGE);
+    // Tige verticale
+    gfx->fillRect(cx - 6, cy - 22, 10, 44, COLOR_WHITE);
+    // Serifs haut et bas
+    gfx->fillRect(cx - 9, cy - 25, 15, 4, COLOR_WHITE);
+    gfx->fillRect(cx - 9, cy + 21, 15, 4, COLOR_WHITE);
+}
+
+void Display::drawMouth(int cx, int y, uint8_t openness, int8_t smile) {
+    if (openness < 8) {
+        // Bouche fermee: simple ligne
+        gfx->drawLine(cx - 28, y, cx + 28, y, COLOR_WHITE);
+        gfx->drawLine(cx - 28, y + 1, cx + 28, y + 1, COLOR_WHITE);
+        return;
+    }
+    // Bouche ouverte: ellipse
+    int rx = 30 + (openness * 10) / 255;  // largeur 30..40
+    int ry = 4 + (openness * 28) / 255;   // hauteur 4..32
+    gfx->fillEllipse(cx, y, rx, ry, COLOR_WHITE);
+    // Interieur noir (dents simulees)
+    if (ry > 8) {
+        gfx->fillEllipse(cx, y, rx - 3, ry - 4, COLOR_BLACK);
+        // Ligne de dents blanche centrale
+        gfx->drawLine(cx - rx + 5, y, cx + rx - 5, y, COLOR_WHITE);
+    }
+    (void)smile; // smile non utilise pour l'instant
+}
+
+void Display::showFaceAnimated() {
+    clear();
+    _faceAmp = 0;
+    _faceBlink = false;
+    _lastFaceBlink = millis();
+    _nextBlinkDelay = 4000 + random(3000);
+
+    // Fond noir
+    gfx->fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, COLOR_BLACK);
+
+    drawBitcoinEye(80, 70, 42, false);
+    drawBitcoinEye(240, 70, 42, false);
+    drawMouth(160, 150, 0, 0);
+
+    // Texte bas
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_ORANGE);
+    gfx->setCursor(60, 200);
+    gfx->print("SATOSHI est pret...");
+}
+
+void Display::updateFaceAmplitude(uint8_t amplitude) {
+    _faceAmp = amplitude;
+    unsigned long now = millis();
+
+    // Gestion clignement
+    if (_faceBlink) {
+        if (now >= _faceBlinkEnd) {
+            _faceBlink = false;
+            drawBitcoinEye(80, 70, 42, false);
+            drawBitcoinEye(240, 70, 42, false);
+        }
+    } else if (now - _lastFaceBlink > _nextBlinkDelay) {
+        _faceBlink = true;
+        _lastFaceBlink = now;
+        _faceBlinkEnd = now + 180;
+        _nextBlinkDelay = 3000 + random(4000);
+        drawBitcoinEye(80, 70, 42, true);
+        drawBitcoinEye(240, 70, 42, true);
+    }
+
+    // Mettre a jour la bouche
+    gfx->fillRect(80, 120, 160, 60, COLOR_BLACK);
+    drawMouth(160, 150, amplitude, 0);
+}
+
+// ============================================================
+// Feature 3 : Dashboard holographique
+// ============================================================
+
+void Display::drawSparkline(float* data, int n, int x, int y, int w, int h, uint16_t color) {
+    if (!data || n < 2) return;
+    float mn = data[0], mx = data[0];
+    for (int i = 1; i < n; i++) {
+        if (data[i] < mn) mn = data[i];
+        if (data[i] > mx) mx = data[i];
+    }
+    float range = mx - mn;
+    if (range < 1.0f) range = 1.0f;
+
+    for (int i = 0; i < n - 1; i++) {
+        int x0 = x + (i * w) / (n - 1);
+        int x1 = x + ((i + 1) * w) / (n - 1);
+        int y0 = y + h - 1 - (int)((data[i]     - mn) / range * (h - 1));
+        int y1 = y + h - 1 - (int)((data[i + 1] - mn) / range * (h - 1));
+        gfx->drawLine(x0, y0, x1, y1, color);
+    }
+}
+
+void Display::drawFeeBar(int x, int y, int w, int h, int fee, uint16_t color, const char* label) {
+    // Fond sombre
+    gfx->fillRect(x, y, w, h, COLOR_DARK_GRAY);
+    // Barre proportionnelle (max assume 50 sat/vB)
+    int barW = min(w, (fee * w) / 50);
+    if (barW > 0) gfx->fillRect(x, y, barW, h, color);
+    // Texte
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_WHITE);
+    gfx->setCursor(x + 2, y + h/2 - 4);
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%s %d", label, fee);
+    gfx->print(buf);
+}
+
+void Display::drawProgressBar(int x, int y, int w, int h, float pct,
+                               uint16_t fillColor, uint16_t bgColor) {
+    gfx->fillRect(x, y, w, h, bgColor);
+    int filled = (int)(pct * w);
+    if (filled > 0) gfx->fillRect(x, y, filled, h, fillColor);
+}
+
+void Display::drawFearGreedBar(int x, int y, int w, int h, int value, const char* label) {
+    // Gradient rouge->vert en segments
+    gfx->fillRect(x, y, w, h, COLOR_DARK_GRAY);
+    if (value >= 0 && value <= 100) {
+        // Couleur selon valeur
+        uint16_t col;
+        if (value < 25)      col = 0xF800;  // Rouge
+        else if (value < 45) col = 0xFB60;  // Orange
+        else if (value < 55) col = 0xFFE0;  // Jaune
+        else if (value < 75) col = 0x87E0;  // Vert clair
+        else                 col = 0x07E0;  // Vert
+        int filled = (value * w) / 100;
+        if (filled > 0) gfx->fillRect(x, y, filled, h, col);
+    }
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_WHITE);
+    gfx->setCursor(x + 2, y + h/2 - 4);
+    gfx->print(label);
+}
+
+void Display::drawModeIndicator(int mode) {
+    // 3 points en bas (y=232) - 0=ready, 1=dash, 2=face
+    int cx[3] = {150, 160, 170};
+    int cy = 232;
+    for (int i = 0; i < 3; i++) {
+        if (i == mode) {
+            gfx->fillCircle(cx[i], cy, 3, COLOR_ORANGE);
+        } else {
+            gfx->fillCircle(cx[i], cy, 3, COLOR_DARK_GRAY);
+        }
+    }
+}
+
+void Display::showDashboard(float price, float pricePct, int blkHeight,
+                             int feeEco, int feeMid, int feeFast,
+                             unsigned long lastBlockDetectedAt,
+                             double hashEH, int fearGreed, const char* fgLabel,
+                             float* sparkline, int sparkN) {
+    gfx->fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, COLOR_BLACK);
+
+    // ── Ligne 1 : prix + bloc (y=0..42) ──
+    gfx->fillRect(0, 0, SCREEN_WIDTH, 42, 0x1082);  // Fond tres sombre
+    gfx->setTextSize(2);
+    gfx->setTextColor(COLOR_ORANGE);
+    gfx->setCursor(4, 5);
+    gfx->print("B");
+    gfx->setTextColor(COLOR_WHITE);
+    gfx->setCursor(20, 5);
+    char buf[64];
+    if (price > 0) {
+        snprintf(buf, sizeof(buf), " $%.0f", price);
+    } else {
+        snprintf(buf, sizeof(buf), " ---");
+    }
+    gfx->print(buf);
+
+    // Variation %
+    gfx->setTextSize(1);
+    uint16_t pctColor = (pricePct >= 0) ? COLOR_GREEN : COLOR_RED;
+    gfx->setTextColor(pctColor);
+    gfx->setCursor(140, 8);
+    snprintf(buf, sizeof(buf), "%.1f%%", pricePct);
+    gfx->print(buf);
+
+    // Bloc
+    gfx->setTextColor(COLOR_LIGHT_GRAY);
+    gfx->setCursor(195, 8);
+    snprintf(buf, sizeof(buf), "#%d", blkHeight);
+    gfx->print(buf);
+
+    // Ligne separatrice
+    gfx->drawLine(0, 42, SCREEN_WIDTH, 42, COLOR_DARK_GRAY);
+
+    // ── Ligne 2 : Sparkline (y=43..105) ──
+    gfx->fillRect(0, 43, SCREEN_WIDTH, 63, COLOR_BLACK);
+    if (sparkN > 1) {
+        float* sp = sparkline;
+        drawSparkline(sp, sparkN, 5, 45, SCREEN_WIDTH - 10, 58, COLOR_ORANGE);
+        // Labels min/max
+        float mn = sparkline[0], mx = sparkline[0];
+        for (int i = 1; i < sparkN; i++) {
+            if (sparkline[i] < mn) mn = sparkline[i];
+            if (sparkline[i] > mx) mx = sparkline[i];
+        }
+        gfx->setTextSize(1);
+        gfx->setTextColor(COLOR_LIGHT_GRAY);
+        gfx->setCursor(5, 97);
+        snprintf(buf, sizeof(buf), "$%.0f", mn);
+        gfx->print(buf);
+        gfx->setCursor(SCREEN_WIDTH - 55, 45);
+        snprintf(buf, sizeof(buf), "$%.0f", mx);
+        gfx->print(buf);
+    }
+    gfx->drawLine(0, 105, SCREEN_WIDTH, 105, COLOR_DARK_GRAY);
+
+    // ── Ligne 3 : Fees (y=106..145) ──
+    int barH = 16;
+    int barW = (SCREEN_WIDTH - 20) / 3;
+    drawFeeBar(5,            108, barW, barH, feeEco,  0x4E73, "eco");
+    drawFeeBar(10 + barW,    108, barW, barH, feeMid,  0xFD20, "mid");
+    drawFeeBar(15 + barW*2,  108, barW, barH, feeFast, 0xF800, "fast");
+    gfx->drawLine(0, 145, SCREEN_WIDTH, 145, COLOR_DARK_GRAY);
+
+    // ── Ligne 4 : Countdown bloc (y=146..185) ──
+    long eta = 0;
+    if (lastBlockDetectedAt > 0) {
+        long elapsed = (millis() - lastBlockDetectedAt) / 1000;
+        eta = 600 - elapsed;
+        if (eta < 0) eta = 0;
+    }
+    gfx->fillRect(0, 146, SCREEN_WIDTH, 40, COLOR_BLACK);
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_LIGHT_GRAY);
+    gfx->setCursor(5, 150);
+    gfx->print("PROCHAIN BLOC");
+    float etaPct = (lastBlockDetectedAt > 0) ?
+        min(1.0f, (float)(millis() - lastBlockDetectedAt) / 600000.0f) : 0.0f;
+    drawProgressBar(5, 162, SCREEN_WIDTH - 10, 12, etaPct, COLOR_ORANGE, COLOR_DARK_GRAY);
+    gfx->setTextColor(COLOR_WHITE);
+    gfx->setCursor(SCREEN_WIDTH - 60, 150);
+    if (eta > 0) {
+        snprintf(buf, sizeof(buf), "~%ldmin", eta / 60);
+    } else {
+        snprintf(buf, sizeof(buf), "en cours");
+    }
+    gfx->print(buf);
+    gfx->drawLine(0, 185, SCREEN_WIDTH, 185, COLOR_DARK_GRAY);
+
+    // ── Ligne 5 : Hashrate + F&G (y=186..225) ──
+    gfx->fillRect(0, 186, SCREEN_WIDTH, 40, COLOR_BLACK);
+    gfx->setTextSize(1);
+    gfx->setTextColor(COLOR_LIGHT_GRAY);
+    gfx->setCursor(5, 190);
+    snprintf(buf, sizeof(buf), "HASH %.0f EH", hashEH);
+    gfx->print(buf);
+
+    // Barre F&G
+    if (fearGreed >= 0) {
+        drawFearGreedBar(160, 187, 155, 16, fearGreed, fgLabel);
+        gfx->setTextColor(COLOR_WHITE);
+        gfx->setCursor(SCREEN_WIDTH - 28, 205);
+        snprintf(buf, sizeof(buf), "%d", fearGreed);
+        gfx->print(buf);
+    }
+
+    // Indicateur de mode (3 points bas)
+    drawModeIndicator(1);  // mode dash
+}

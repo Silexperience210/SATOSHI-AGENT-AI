@@ -60,6 +60,24 @@ public:
     void drawSpeakerIcon(int x, int y, bool active);
     void drawButton(int x, int y, int w, int h, const char* label, uint16_t bgColor, uint16_t textColor);
 
+    // ── Feature 2 : Face ₿ animée ───────────────────────────────────────────
+    void showFaceAnimated();                      // Afficher la face ₿ initiale
+    void updateFaceAmplitude(uint8_t amplitude);  // Mettre a jour bouche (lip-sync)
+    void drawBitcoinEye(int cx, int cy, int r, bool blink);
+    void drawMouth(int cx, int y, uint8_t openness, int8_t smile);
+
+    // ── Feature 3 : Dashboard holographique ─────────────────────────────────
+    void showDashboard(float price, float pricePct, int blockHeight,
+                       int feeEco, int feeMid, int feeFast,
+                       unsigned long lastBlockDetectedAt,
+                       double hashEH, int fearGreed, const char* fgLabel,
+                       float* sparkline, int sparkN);
+    void drawSparkline(float* data, int n, int x, int y, int w, int h, uint16_t color);
+    void drawFeeBar(int x, int y, int w, int h, int fee, uint16_t color, const char* label);
+    void drawProgressBar(int x, int y, int w, int h, float pct, uint16_t fillColor, uint16_t bgColor);
+    void drawFearGreedBar(int x, int y, int w, int h, int value, const char* label);
+    void drawModeIndicator(int mode);  // 0=ready, 1=dash, 2=face
+
     Arduino_GFX* getGfx() { return gfx; }
 
 private:

@@ -119,6 +119,12 @@ void CaptivePortal::handleSave() {
         int prov = server->arg("tts_provider").toInt();
         configManager.config.tts_provider = (prov == 1) ? 1 : 0;  // 0=Groq, 1=Google
     }
+    if (server->hasArg("nwc_string"))
+        copyArg(server->arg("nwc_string"), configManager.config.nwc_string, 512);
+    if (server->hasArg("price_alert_high"))
+        configManager.config.price_alert_high = server->arg("price_alert_high").toFloat();
+    if (server->hasArg("price_alert_low"))
+        configManager.config.price_alert_low = server->arg("price_alert_low").toFloat();
     if (server->hasArg("lnbits_url"))
         copyArg(server->arg("lnbits_url"), configManager.config.lnbits_host, 128);
     if (server->hasArg("lnbits_invoice"))
@@ -127,6 +133,10 @@ void CaptivePortal::handleSave() {
         copyArg(server->arg("lnbits_admin"), configManager.config.lnbits_admin_key, 128);
     if (server->hasArg("braiins"))
         copyArg(server->arg("braiins"), configManager.config.braiins_token, 128);
+    if (server->hasArg("nostr_privkey"))
+        copyArg(server->arg("nostr_privkey"), configManager.config.nostr_privkey, 64);
+    if (server->hasArg("nostr_relay"))
+        copyArg(server->arg("nostr_relay"), configManager.config.nostr_relay, 128);
 
     configManager.config.configured = true;
     configManager.save();
@@ -307,7 +317,24 @@ String CaptivePortal::getConfigPage() {
             </div>
 
             <div class="card">
-                <h2>LNbits <span class="optional">(optionnel)</span></h2>
+                <h2>&#9889; Wallet Bitcoin (NWC) <span class="optional">(recommande)</span></h2>
+                <div class="form-group">
+                    <label>NWC Connection String</label>
+                    <input type="password" name="nwc_string" placeholder="nostr+walletconnect://...">
+                    <small style="color:#aaa;">Compatible: Alby Hub, Zeus, Mutiny, Coinos</small>
+                </div>
+                <div class="form-group">
+                    <label>Alerte prix haut ($) <span class="optional">(0=desactive)</span></label>
+                    <input type="number" name="price_alert_high" placeholder="100000" min="0" step="1000">
+                </div>
+                <div class="form-group">
+                    <label>Alerte prix bas ($) <span class="optional">(0=desactive)</span></label>
+                    <input type="number" name="price_alert_low" placeholder="80000" min="0" step="1000">
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>LNbits <span class="optional">(legacy, optionnel)</span></h2>
                 <div class="form-group">
                     <label>URL LNbits</label>
                     <input type="url" name="lnbits_url" placeholder="https://legend.lnbits.com">
@@ -319,6 +346,19 @@ String CaptivePortal::getConfigPage() {
                 <div class="form-group">
                     <label>Admin Key</label>
                     <input type="text" name="lnbits_admin">
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>&#9889; Nostr <span class="optional">(optionnel)</span></h2>
+                <div class="form-group">
+                    <label>Cle privee Nostr (nsec1... ou hex 64 chars)</label>
+                    <input type="password" name="nostr_privkey" placeholder="nsec1... ou a1b2c3...">
+                    <small style="color:#aaa;">Laisser vide pour generer automatiquement</small>
+                </div>
+                <div class="form-group">
+                    <label>Relay Nostr</label>
+                    <input type="text" name="nostr_relay" placeholder="wss://relay.damus.io">
                 </div>
             </div>
 
