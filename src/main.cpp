@@ -274,7 +274,13 @@ void setup() {
     if (wdtErr == ESP_ERR_INVALID_STATE) {
         esp_task_wdt_reconfigure(&wdtCfg);
     }
-    esp_task_wdt_add(NULL);
+    // Désabonner les tâches IDLE du WDT (Arduino les ajoute, mais elles
+    // starvident quand loop() fait de longs appels HTTP → WDT IDLE0 trigger)
+    TaskHandle_t idle0 = xTaskGetIdleTaskHandleForCPU(0);
+    TaskHandle_t idle1 = xTaskGetIdleTaskHandleForCPU(1);
+    if (idle0) esp_task_wdt_delete(idle0);
+    if (idle1) esp_task_wdt_delete(idle1);
+    esp_task_wdt_add(NULL);  // Abonner uniquement loop()
 
     Serial.println("\n\n========================================");
     Serial.println("   SATOSHI AGENT AI - Assistant Bitcoin Vocal");

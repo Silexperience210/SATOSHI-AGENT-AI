@@ -50,6 +50,8 @@ void ConfigManager::begin() {
     // Ne jamais afficher les cles API en clair
     Serial.printf("Anthropic key: %s\n", strlen(config.anthropic_key) > 4 ? "[defini]" : "(vide)");
     Serial.printf("Groq key: %s\n", strlen(config.groq_key) > 4 ? "[defini]" : "(vide)");
+    Serial.printf("Kimi key: %s\n", strlen(config.kimi_key) > 4 ? "[defini]" : "(vide)");
+    Serial.printf("LLM Provider: %s\n", llmProvider == LLM_PROVIDER_KIMI ? "Kimi" : "Claude");
     Serial.printf("NWC: %s\n", strlen(config.nwc_string) > 10 ? "[configure]" : "(non configure)");
     Serial.printf("NWC configure: %s\n", strlen(config.nwc_string) > 10 ? "oui" : "non");
 }
